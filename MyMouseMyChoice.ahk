@@ -133,6 +133,7 @@ OnScriptExit(ExitReason, ExitCode) {
 #Include "lib\InterceptionDriver.ahk"
 #Include "lib\StartupManager.ahk"
 #Include "lib\SnapTap.ahk"
+#Include "lib\GlobalShortcuts.ahk"
 
 ; --- Application Initialization ---
 A_IconTip := "My Mouse My Choice"
@@ -146,6 +147,7 @@ ProfileEngine.Init(ConfigFile)
 FocusFollowsMouse.Init(ConfigFile)
 InterceptionDriver.Init(ConfigFile)
 SnapTap.Init()
+GlobalShortcuts.Init(ConfigFile)
 
 ; Load configuration if available
 InitialProfile := IniRead(ConfigFile, "General", "DefaultProfile", "Desktop")
@@ -177,37 +179,26 @@ if (!isMinimized) {
         OSD.Show("My Mouse My Choice", "Started in tray (Profile: " . ProfileEngine.CurrentProfile . ")")
 }
 
-; Global Shortcut: Ctrl + Shift + F1 for Live Quick Remap on the fly
-*^+F1::
-^+F1::QuickRemap.Start()
-
-; Global Shortcut: Ctrl + Shift + F2 to create a profile from focused window
-*^+F2::
-^+F2::ProfileEngine.CreateProfileFromFocusedWindow()
-
-#SuspendExempt
-; Global Shortcut: Ctrl + Shift + F3 to toggle Studio window visibility
-*^+F3::
-^+F3::ToggleStudioWindow()
-
-; Global Shortcut: Ctrl + Shift + F4 for Master App Killswitch toggle
-*^+F4::
-^+F4::ProfileEngine.ToggleMasterSuspension()
-#SuspendExempt False
+; Global shortcuts (Quick Remap, Create Profile, Toggle Studio, Killswitch)
+; are dynamically registered and managed by GlobalShortcuts.Init(ConfigFile)
 
 ; --- Tray Menu Setup ---
 SetupTrayMenu() {
     Tray := A_TrayMenu
     Tray.Delete()
-    
-    Tray.Add("Master App Killswitch (Ctrl+Shift+F4)", (*) => ProfileEngine.ToggleMasterSuspension())
+
+    ksLabel := "Master App Killswitch (" . GlobalShortcuts.FormatDisplay(GlobalShortcuts.Current["masterKillswitch"]) . ")"
+    qrLabel := "Live Quick Remap (" . GlobalShortcuts.FormatDisplay(GlobalShortcuts.Current["quickRemap"]) . ")"
+    stLabel := "Open Studio (" . GlobalShortcuts.FormatDisplay(GlobalShortcuts.Current["toggleStudio"]) . ")"
+
+    Tray.Add(ksLabel, (*) => ProfileEngine.ToggleMasterSuspension())
     if (ProfileEngine.IsMasterSuspended) {
-        Tray.Check("Master App Killswitch (Ctrl+Shift+F4)")
+        Tray.Check(ksLabel)
     }
     Tray.Add() ; Separator
 
-    Tray.Add("Live Quick Remap (Ctrl+Shift+F1)", (*) => QuickRemap.Start())
-    Tray.Add("Open Studio (Ctrl+Shift+F3)", (*) => ToggleStudioWindow())
+    Tray.Add(qrLabel, (*) => QuickRemap.Start())
+    Tray.Add(stLabel, (*) => ToggleStudioWindow())
     Tray.Add("Auto-Switch App Profiles", (*) => ToggleAutoSwitch())
     if (ProfileEngine.AutoSwitchEnabled) {
         Tray.Check("Auto-Switch App Profiles")

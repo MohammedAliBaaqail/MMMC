@@ -639,6 +639,24 @@ class WebViewGuiManager {
                     }
                 }
 
+            case "updateGlobalShortcuts":
+                if (req.Has("shortcuts") && IsObject(req["shortcuts"])) {
+                    ok := GlobalShortcuts.UpdateShortcuts(req["shortcuts"])
+                    this.PostMessage(Map(
+                        "type", "globalShortcutsUpdated",
+                        "success", ok ? true : false,
+                        "shortcuts", GlobalShortcuts.Export()
+                    ))
+                }
+
+            case "resetGlobalShortcuts":
+                ok := GlobalShortcuts.ResetDefaults()
+                this.PostMessage(Map(
+                    "type", "globalShortcutsUpdated",
+                    "success", ok ? true : false,
+                    "shortcuts", GlobalShortcuts.Export()
+                ))
+
             case "toggleMuteWhenFocused":
                 enabled := req.Has("enabled") ? req["enabled"] : !ProfileEngine.MuteWhenStudioFocused
                 ProfileEngine.MuteWhenStudioFocused := enabled ? true : false
@@ -1331,6 +1349,7 @@ class WebViewGuiManager {
                 "alwaysOnTop", this.IsAlwaysOnTop ? true : false,
                 "showOSD", OSD.Enabled ? true : false,
                 "notificationMode", ProfileEngine.NotificationMode,
+                "globalShortcuts", GlobalShortcuts.Export(),
                 "muteWhenFocused", ProfileEngine.MuteWhenStudioFocused ? true : false,
                 "reactWhenUnfocused", this.ReactWhenUnfocused ? true : false,
                 "gameKeyDelay", ProfileEngine.GameKeyDelay,

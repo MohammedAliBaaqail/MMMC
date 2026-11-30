@@ -80,6 +80,14 @@ const state = {
     reactWhenUnfocused: false,
     notificationMode: 'text', // 'text' | 'icon' | 'disabled'
     hasLoadedRealHardwareProfiles: false,
+    recordingShortcutId: null,
+    globalShortcuts: {
+        quickRemap: { ahk: '^+F1', display: 'Ctrl+Shift+F1' },
+        createProfile: { ahk: '^+F2', display: 'Ctrl+Shift+F2' },
+        toggleStudio: { ahk: '^+F3', display: 'Ctrl+Shift+F3' },
+        masterKillswitch: { ahk: '^+F4', display: 'Ctrl+Shift+F4' },
+        quickRemapBShift: { ahk: '^+F5', display: 'Ctrl+Shift+F5' }
+    },
 
     // Pointer & Card Calibration Mode State
     isCalibrating: false,
@@ -439,6 +447,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initCustomConfirmModal();
     initMacroUpdateChoiceModal();
     initActivityLogModal();
+    initShortcutsModal();
 
     // Draw initial SVG lines after layout stabilizes
     scheduleStabilizedSvgLines();
@@ -724,6 +733,10 @@ function handleEngineMessage(msg) {
             }
             state.showOSD = (state.notificationMode !== 'disabled');
             updateNotificationModeUI();
+            if (msg.globalShortcuts && typeof msg.globalShortcuts === 'object') {
+                state.globalShortcuts = msg.globalShortcuts;
+                updateGlobalShortcutsUI();
+            }
             if (msg.muteWhenFocused !== undefined) {
                 state.muteWhenFocused = !!msg.muteWhenFocused;
                 const chkMute = document.getElementById('chkMuteWhenFocused');
@@ -1131,6 +1144,18 @@ function handleEngineMessage(msg) {
                 state.showOSD = (msg.mode !== 'disabled');
                 updateNotificationModeUI();
                 showToast('Notification Mode', msg.mode === 'disabled' ? 'Profile notifications disabled' : (msg.mode === 'icon' ? 'Icon-only HUD notification enabled' : 'Full text & details notification enabled'));
+            }
+            break;
+
+        case 'globalShortcutsUpdated':
+            if (msg.shortcuts && typeof msg.shortcuts === 'object') {
+                state.globalShortcuts = msg.shortcuts;
+                updateGlobalShortcutsUI();
+                if (msg.success) {
+                    showToast('Shortcuts Updated', 'Global app shortcuts saved and active!', 'success');
+                } else {
+                    showToast('Shortcut Error', 'Each shortcut must have at least 3 unique keys.', 'error');
+                }
             }
             break;
 
@@ -3200,36 +3225,6 @@ function initModalControls() {
         updateSinglePreview();
         showToast('B-Shift Assigned', `Button mapped to ${cleanLabel}`);
     });
-
-    const btnPresetScreenshot = document.getElementById('btnPresetWinAltPrtScn');
-    if (btnPresetScreenshot) {
-        btnPresetScreenshot.addEventListener('click', () => {
-            state.modal.singleAction = {
-                Type: 'Send',
-                Cmd: '#!{PrintScreen}',
-                Label: 'Win+Alt+PrtScn',
-                PlayType: 'NoRepeat',
-                RepeatInterval: 50
-            };
-            updateSinglePreview();
-            showToast('Preset Loaded', 'Assigned Active Window Screenshot (Win + Alt + PrtScn)', 'info');
-        });
-    }
-
-    const btnPresetWinPrtScn = document.getElementById('btnPresetWinPrtScn');
-    if (btnPresetWinPrtScn) {
-        btnPresetWinPrtScn.addEventListener('click', () => {
-            state.modal.singleAction = {
-                Type: 'Send',
-                Cmd: '#{PrintScreen}',
-                Label: 'Win+PrtScn',
-                PlayType: 'NoRepeat',
-                RepeatInterval: 50
-            };
-            updateSinglePreview();
-            showToast('Preset Loaded', 'Assigned Full Screen Auto-Save (Win + PrtScn)', 'info');
-        });
-    }
 
     // Extended / Navigation keys deck for compact keyboard companion
     document.querySelectorAll('.ext-key-chip').forEach(btn => {
@@ -9103,7 +9098,8 @@ function handleLogitechStatus(msg) {
         if (badgeName) badgeName.textContent = msg.name || 'Logitech G502 X';
         if (heroName) heroName.textContent = msg.name || 'Logitech G502 X';
         if (heroStatus) {
-            heroStatus.innerHTML = `<span style="color:#a6e3a1; font-weight:700;">● Connected (Direct Win32 HID++)</span>`;
+            heroStatus.innerHTML = `<span style="color:#a6e3a1; font-weight:700;">● Connected (HID++)</span>`;
+            heroStatus.title = 'Connected via Direct Win32 HID++';
         }
         if (msg.activeProfileId) state.activeOnboardProfileId = msg.activeProfileId;
         if (msg.selectedProfileId) state.selectedOnboardProfileId = msg.selectedProfileId;
@@ -11618,6 +11614,262 @@ function copyActivityLogs() {
     }).catch(() => {
         showToast('Clipboard Error', 'Failed to copy to clipboard');
     });
+}
+
+// ============================================================================
+// APP SHORTCUTS REFERENCE & CUSTOMIZATION MODAL
+// ============================================================================
+function initShortcutsModal() {
+    const btnOpen = document.getElementById('btnOpenShortcutsModal');
+    const modal = document.getElementById('shortcutsModal');
+    const btnClose = document.getElementById('btnCloseShortcutsModal');
+    const btnDone = document.getElementById('btnDoneShortcutsModal');
+    const btnReset = document.getElementById('btnResetShortcuts');
+
+    if (btnOpen) btnOpen.addEventListener('click', openShortcutsModal);
+    if (btnClose) btnClose.addEventListener('click', closeShortcutsModal);
+    if (btnDone) btnDone.addEventListener('click', closeShortcutsModal);
+
+    if (btnReset) {
+        btnReset.addEventListener('click', () => {
+            stopShortcutRecording();
+            setShortcutRuleBanner(false);
+            sendToAhk({ action: 'resetGlobalShortcuts' });
+        });
+    }
+
+    if (modal) {
+        modal.querySelectorAll('.shortcut-edit-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = btn.getAttribute('data-shortcut-id');
+                if (!id) return;
+                if (state.recordingShortcutId === id) {
+                    stopShortcutRecording();
+                } else {
+                    startShortcutRecording(id);
+                }
+            });
+        });
+
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) closeShortcutsModal();
+        });
+    }
+
+    document.addEventListener('keydown', handleShortcutCaptureKeyDown, true);
+    updateGlobalShortcutsUI();
+}
+
+function setShortcutRuleBanner(isError, msgHtml = '') {
+    const banner = document.getElementById('shortcutsValidationMsg');
+    if (!banner) return;
+    banner.classList.toggle('error', !!isError);
+    const span = banner.querySelector('span');
+    if (span) {
+        span.innerHTML = msgHtml || 'Safety rule: Every shortcut must combine <strong>at least 3 keys</strong> (e.g. Ctrl + Shift + Key).';
+    }
+}
+
+function startShortcutRecording(shortcutId) {
+    stopShortcutRecording();
+    state.recordingShortcutId = shortcutId;
+    setShortcutRuleBanner(false, 'Press <strong>at least 3 keys</strong> together now (e.g. Ctrl + Shift + Q), or press <strong>Esc</strong> to cancel.');
+
+    const row = document.querySelector(`.shortcut-row[data-shortcut-row="${shortcutId}"]`);
+    if (row) {
+        row.classList.add('recording');
+        const btn = row.querySelector('.shortcut-edit-btn');
+        if (btn) btn.textContent = 'Press 3+ Keys...';
+    }
+    const keysEl = document.getElementById(`shortcutKeys_${shortcutId}`);
+    if (keysEl) {
+        keysEl.innerHTML = '<span style="color: var(--accent-cyan, #00d2ff); font-size: 11px; font-weight: 600;">Waiting for 3+ keys...</span>';
+    }
+}
+
+function stopShortcutRecording() {
+    if (!state.recordingShortcutId) return;
+    const prevId = state.recordingShortcutId;
+    state.recordingShortcutId = null;
+    const row = document.querySelector(`.shortcut-row[data-shortcut-row="${prevId}"]`);
+    if (row) {
+        row.classList.remove('recording');
+        const btn = row.querySelector('.shortcut-edit-btn');
+        if (btn) btn.textContent = 'Change';
+    }
+    updateGlobalShortcutsUI();
+}
+
+function mapDomKeyToAhkShortcut(e) {
+    const code = e.code || '';
+    const k = e.key || '';
+
+    // Ignore pure modifier keys
+    if (['Control', 'Shift', 'Alt', 'Meta', 'ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'].includes(k) ||
+        ['ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'].includes(code)) {
+        return null;
+    }
+
+    if (/^F([1-9]|1[0-9]|2[0-4])$/.test(k)) return { ahk: k, label: k };
+    if (/^Key([A-Z])$/.test(code)) {
+        const ch = code.slice(3);
+        return { ahk: ch.toLowerCase(), label: ch };
+    }
+    if (/^Digit([0-9])$/.test(code)) {
+        const d = code.slice(5);
+        return { ahk: d, label: d };
+    }
+    const specialMap = {
+        'Space': { ahk: 'Space', label: 'Space' },
+        'Tab': { ahk: 'Tab', label: 'Tab' },
+        'Enter': { ahk: 'Enter', label: 'Enter' },
+        'Backspace': { ahk: 'Backspace', label: 'Backspace' },
+        'Insert': { ahk: 'Insert', label: 'Ins' },
+        'Delete': { ahk: 'Delete', label: 'Del' },
+        'Home': { ahk: 'Home', label: 'Home' },
+        'End': { ahk: 'End', label: 'End' },
+        'PageUp': { ahk: 'PgUp', label: 'PgUp' },
+        'PageDown': { ahk: 'PgDn', label: 'PgDn' },
+        'ArrowUp': { ahk: 'Up', label: 'Up' },
+        'ArrowDown': { ahk: 'Down', label: 'Down' },
+        'ArrowLeft': { ahk: 'Left', label: 'Left' },
+        'ArrowRight': { ahk: 'Right', label: 'Right' },
+        'PrintScreen': { ahk: 'PrintScreen', label: 'PrtScn' },
+        'Pause': { ahk: 'Pause', label: 'Pause' },
+        'Backquote': { ahk: '`', label: '`' },
+        'Minus': { ahk: '-', label: '-' },
+        'Equal': { ahk: '=', label: '=' },
+        'BracketLeft': { ahk: '[', label: '[' },
+        'BracketRight': { ahk: ']', label: ']' },
+        'Backslash': { ahk: '\\', label: '\\' },
+        'Semicolon': { ahk: ';', label: ';' },
+        'Quote': { ahk: "'", label: "'" },
+        'Comma': { ahk: ',', label: ',' },
+        'Period': { ahk: '.', label: '.' },
+        'Slash': { ahk: '/', label: '/' }
+    };
+    if (specialMap[code]) return specialMap[code];
+    if (k.length === 1) return { ahk: k.toLowerCase(), label: k.toUpperCase() };
+    return null;
+}
+
+function handleShortcutCaptureKeyDown(e) {
+    const modal = document.getElementById('shortcutsModal');
+    if (!modal || modal.style.display === 'none') return;
+
+    if (!state.recordingShortcutId) {
+        if (e.key === 'Escape') {
+            closeShortcutsModal();
+        }
+        return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    const id = state.recordingShortcutId;
+    const modCount = (e.ctrlKey ? 1 : 0) + (e.altKey ? 1 : 0) + (e.shiftKey ? 1 : 0) + (e.metaKey ? 1 : 0);
+
+    // Esc alone cancels recording
+    if (e.key === 'Escape' && modCount === 0) {
+        stopShortcutRecording();
+        setShortcutRuleBanner(false);
+        return;
+    }
+
+    // Build live modifier preview
+    const modsDisplay = [];
+    let modsAhk = '';
+    if (e.ctrlKey) { modsDisplay.push('Ctrl'); modsAhk += '^'; }
+    if (e.altKey) { modsDisplay.push('Alt'); modsAhk += '!'; }
+    if (e.shiftKey) { modsDisplay.push('Shift'); modsAhk += '+'; }
+    if (e.metaKey) { modsDisplay.push('Win'); modsAhk += '#'; }
+
+    const mainKey = mapDomKeyToAhkShortcut(e);
+    if (!mainKey) {
+        // Only modifiers held so far: show live held keys
+        const keysEl = document.getElementById(`shortcutKeys_${id}`);
+        if (keysEl && modsDisplay.length > 0) {
+            keysEl.innerHTML = modsDisplay.map(m => `<kbd class="shortcut-kbd">${m}</kbd>`).join('<span class="shortcut-plus">+</span>') +
+                '<span class="shortcut-plus">+</span><span style="color: var(--text-muted); font-size:11px;">...</span>';
+        }
+        return;
+    }
+
+    const totalKeys = modCount + 1;
+    if (totalKeys < 3) {
+        setShortcutRuleBanner(true, `Too short (${totalKeys} ${totalKeys === 1 ? 'key' : 'keys'}): Every shortcut must combine <strong>at least 3 keys</strong> (e.g. Ctrl + Shift + ${mainKey.label}).`);
+        return;
+    }
+
+    const newAhk = modsAhk + mainKey.ahk;
+    const newDisplay = [...modsDisplay, mainKey.label].join('+');
+
+    // Check duplicates against other global shortcuts
+    for (const otherId in state.globalShortcuts) {
+        if (otherId !== id && state.globalShortcuts[otherId]?.ahk?.toLowerCase() === newAhk.toLowerCase()) {
+            setShortcutRuleBanner(true, `Duplicate shortcut: <strong>${newDisplay}</strong> is already assigned to another action.`);
+            return;
+        }
+    }
+
+    // Valid >= 3-key unique shortcut: save and push to AHK!
+    state.globalShortcuts[id] = { ahk: newAhk, display: newDisplay };
+    const payload = {};
+    for (const k in state.globalShortcuts) {
+        payload[k] = state.globalShortcuts[k].ahk;
+    }
+
+    stopShortcutRecording();
+    setShortcutRuleBanner(false);
+    sendToAhk({ action: 'updateGlobalShortcuts', shortcuts: payload });
+}
+
+function updateGlobalShortcutsUI() {
+    const sc = state.globalShortcuts || {};
+    for (const id of ['quickRemap', 'createProfile', 'toggleStudio', 'masterKillswitch', 'quickRemapBShift']) {
+        if (state.recordingShortcutId === id) continue;
+        const display = sc[id]?.display || '';
+        const container = document.getElementById(`shortcutKeys_${id}`);
+        if (container && display) {
+            const parts = display.split('+').map(p => p.trim()).filter(Boolean);
+            container.innerHTML = parts.map(p => `<kbd class="shortcut-kbd">${p}</kbd>`).join('<span class="shortcut-plus">+</span>');
+        }
+    }
+
+    // Sync header pills & banners
+    const qrDisplay = sc.quickRemap?.display || 'Ctrl+Shift+F1';
+    const ksDisplay = sc.masterKillswitch?.display || 'Ctrl+Shift+F4';
+
+    const qrPill = document.getElementById('quickRemapKbd');
+    if (qrPill) qrPill.textContent = qrDisplay;
+    const btnQuickRemap = document.getElementById('btnQuickRemap');
+    if (btnQuickRemap) btnQuickRemap.title = `Live Quick Remap: Press ${qrDisplay} anywhere in Windows to remap any mouse button instantly on the fly`;
+
+    const ksPill = document.getElementById('masterPowerKbd');
+    if (ksPill) ksPill.textContent = ksDisplay;
+    const btnPower = document.getElementById('btnMasterPowerToggle');
+    if (btnPower) btnPower.title = `Master App Switch: Stop/Resume all app functions and intercepts (${ksDisplay})`;
+
+    const bannerKbd = document.getElementById('masterSuspendedKbd');
+    if (bannerKbd) bannerKbd.textContent = ksDisplay.replace(/\+/g, ' + ');
+}
+
+function openShortcutsModal() {
+    setShortcutRuleBanner(false);
+    updateGlobalShortcutsUI();
+    const modal = document.getElementById('shortcutsModal');
+    if (modal) {
+        modal.style.display = 'flex';
+    }
+}
+
+function closeShortcutsModal() {
+    stopShortcutRecording();
+    const modal = document.getElementById('shortcutsModal');
+    if (modal) {
+        modal.style.display = 'none';
+    }
 }
 
 

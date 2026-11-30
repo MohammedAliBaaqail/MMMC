@@ -209,7 +209,8 @@ class QuickRemap {
         this.PlaySoundStep2()
 
         ; App HUD Notification
-        OSD.Show("🎯 Target: " . this.TargetDisplayName, "Step 2: Press any key or combination to assign (Esc to cancel)", 6000)
+        bShiftDisp := GlobalShortcuts.FormatDisplay(GlobalShortcuts.Current["quickRemapBShift"])
+        OSD.Show("🎯 Target: " . this.TargetDisplayName, "Step 2: Press key/combo, or " . bShiftDisp . " for B-Shift (Esc to cancel)", 6000)
 
         ; Transition to Step 3: Start InputHook
         this.StartKeyRecording()
@@ -297,6 +298,14 @@ class QuickRemap {
             this.Modifiers["Shift"] := true
         if ((GetKeyState("LWin", "P") || GetKeyState("RWin", "P")) && !this.Modifiers.Has("Win"))
             this.Modifiers["Win"] := true
+
+        ; Check if user pressed the "Assign as B-Shift Key" shortcut
+        if (kName != "Ctrl" && kName != "Alt" && kName != "Shift" && kName != "Win") {
+            if (GlobalShortcuts.Matches("quickRemapBShift", this.Modifiers, kName)) {
+                this.AssignBShiftToTarget()
+                return
+            }
+        }
 
         this.CapturedResult := this.BuildSingleCombo(this.Modifiers, this.ComboKeys)
 
@@ -413,6 +422,55 @@ class QuickRemap {
                 "cmd", res.Cmd,
                 "profile", curProf,
                 "layer", layer
+            ))
+        }
+
+        this.Reset()
+    }
+
+    /**
+     * Assigns the target mouse button as a B-Shift 1 Layer modifier key.
+     */
+    static AssignBShiftToTarget() {
+        if (this.State != "WAIT_KEY" || this.TargetButton == "")
+            return
+
+        this.StopHook()
+        this.State := "IDLE"
+
+        btnId := this.TargetButton
+        baseName := this.GetButtonDisplayName(btnId)
+        curProf := ProfileEngine.CurrentProfile
+
+        actionObj := {
+            Type: "Special",
+            Cmd: "GShift1",
+            Label: "B-Shift 1 Layer",
+            PlayType: "NoRepeat",
+            RepeatInterval: 50
+        }
+
+        ; B-Shift modifier always lives on the Normal layer
+        ProfileEngine.SaveButtonLayer(curProf, btnId, "Normal", actionObj)
+
+        this.PlaySoundStep3()
+        OSD.Show("⚡ B-Shift Assigned: " . baseName, "Assigned: B-Shift 1 Layer (" . curProf . ")", 3500)
+
+        try {
+            currMap := ProfileEngine.GetButtonMapping(curProf, btnId)
+            WebViewGuiManager.PostMessage(Map(
+                "type", "mappingSaved",
+                "profile", curProf,
+                "btnId", btnId,
+                "mapping", WebViewGuiManager.ExportButtonMapping(currMap)
+            ))
+            WebViewGuiManager.PostMessage(Map(
+                "type", "quickRemapCompleted",
+                "btnId", btnId,
+                "label", "B-Shift 1 Layer",
+                "cmd", "GShift1",
+                "profile", curProf,
+                "layer", "Normal"
             ))
         }
 

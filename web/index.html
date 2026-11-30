@@ -424,12 +424,14 @@
     <!-- Top Studio Header -->
     <header class="studio-header">
         <div class="header-left">
-            <div class="brand-badge">
-                <img src="../assets/app.png" alt="My Mouse My Choice" class="brand-app-icon">
-                <div class="brand-titles">
-                    <span class="brand-title">MY MOUSE MY CHOICE</span>
-                </div>
-            </div>
+            <!-- Global App Shortcuts Button -->
+            <button type="button" class="header-nav-btn secondary shortcuts-header-btn" id="btnOpenShortcutsModal"
+                title="View main app global shortcuts (Ctrl+Shift+F1 – F4)" aria-label="View App Shortcuts">
+                <svg class="svg-icon">
+                    <use href="#icon-keyboard"></use>
+                </svg>
+                <span>Shortcuts</span>
+            </button>
 
             <!-- Master App Killswitch Toggle -->
             <button type="button" class="master-power-btn" id="btnMasterPowerToggle"
@@ -438,11 +440,8 @@
                 <span class="master-power-indicator"></span>
                 <span class="master-power-label">APP:</span>
                 <span class="master-power-state" id="masterPowerStateText">ACTIVE</span>
-                <span class="master-power-kbd">Ctrl+Shift+F4</span>
             </button>
-        </div>
 
-        <div class="header-center">
             <!-- Hardware Onboard & Telemetry Status Pill (OpenMouse / HID++ Engine) -->
             <button type="button" class="hardware-device-badge" id="btnHeaderHardwareBadge"
                 title="Logitech HID++ Hardware Engine: Click to Connect, Check Battery, or Auto-Pair Onboard Memory">
@@ -524,7 +523,6 @@
                         <use href="#icon-crosshair"></use>
                     </svg>
                     <span>Quick Remap</span>
-                    <span class="hotkey-pill">Ctrl+Shift+F1</span>
                 </button>
             </div>
         </div>
@@ -535,7 +533,8 @@
         <svg class="svg-icon">
             <use href="#icon-alert-triangle"></use>
         </svg>
-        <span>APP FUNCTIONS STOPPED — All mouse intercepts and macros are paused. Press <strong>Ctrl + Shift +
+        <span>APP FUNCTIONS STOPPED — All mouse intercepts and macros are paused. Press <strong
+                id="masterSuspendedKbd">Ctrl + Shift +
                 F4</strong> or click the toggle to resume.</span>
     </div>
 
@@ -879,18 +878,6 @@
                                         <use href="#icon-zap"></use>
                                     </svg> Assign B-Shift
                                 </button>
-                                <button type="button" class="action-pill" id="btnPresetWinAltPrtScn" tabindex="-1"
-                                    title="Preset: Screenshot Active Window (Win + Alt + PrtScn)">
-                                    <svg class="svg-icon">
-                                        <use href="#icon-camera"></use>
-                                    </svg> 📸 Window (Win+Alt+PrtScn)
-                                </button>
-                                <button type="button" class="action-pill" id="btnPresetWinPrtScn" tabindex="-1"
-                                    title="Preset: Full Screenshot Auto-Saved to Pictures\Screenshots (Win + PrtScn)">
-                                    <svg class="svg-icon">
-                                        <use href="#icon-camera"></use>
-                                    </svg> 📷 Full Screen (Win+PrtScn)
-                                </button>
                             </div>
 
                             <div class="preview-hint">
@@ -1023,38 +1010,50 @@
                             <!-- Extended / Navigation Keys Deck (Home, End, Ins, PrtScn, ScrollLock, PgUp, PgDn) -->
                             <div class="ext-keys-section">
                                 <div class="injection-header">
-                                    <span class="injection-title">EXTENDED & NAVIGATION KEYS (COMPACT KEYBOARD COMPANION)</span>
-                                    <span class="injection-sub">Click to assign missing laptop/60% keys (or hold Ctrl/Alt/Shift/Win to combine)</span>
+                                    <span class="injection-title">EXTENDED & NAVIGATION KEYS (COMPACT KEYBOARD
+                                        COMPANION)</span>
+                                    <span class="injection-sub">Click to assign missing laptop/60% keys (or hold
+                                        Ctrl/Alt/Shift/Win to combine)</span>
                                 </div>
                                 <div class="ext-keys-deck">
-                                    <button type="button" class="ext-key-chip" data-key="{Home}" data-label="Home" title="Home: Move cursor to beginning of line or document">
+                                    <button type="button" class="ext-key-chip" data-key="{Home}" data-label="Home"
+                                        title="Home: Move cursor to beginning of line or document">
                                         <span class="key-name">Home</span>
                                     </button>
-                                    <button type="button" class="ext-key-chip" data-key="{End}" data-label="End" title="End: Move cursor to end of line or document">
+                                    <button type="button" class="ext-key-chip" data-key="{End}" data-label="End"
+                                        title="End: Move cursor to end of line or document">
                                         <span class="key-name">End</span>
                                     </button>
-                                    <button type="button" class="ext-key-chip" data-key="{Insert}" data-label="Insert" title="Insert: Toggle overwrite mode">
+                                    <button type="button" class="ext-key-chip" data-key="{Insert}" data-label="Insert"
+                                        title="Insert: Toggle overwrite mode">
                                         <span class="key-name">Insert</span>
                                     </button>
-                                    <button type="button" class="ext-key-chip" data-key="{Delete}" data-label="Delete" title="Delete: Forward delete">
+                                    <button type="button" class="ext-key-chip" data-key="{Delete}" data-label="Delete"
+                                        title="Delete: Forward delete">
                                         <span class="key-name">Delete</span>
                                     </button>
-                                    <button type="button" class="ext-key-chip" data-key="{PgUp}" data-label="Page Up" title="Page Up: Scroll up one full screen">
+                                    <button type="button" class="ext-key-chip" data-key="{PgUp}" data-label="Page Up"
+                                        title="Page Up: Scroll up one full screen">
                                         <span class="key-name">Page Up</span>
                                     </button>
-                                    <button type="button" class="ext-key-chip" data-key="{PgDn}" data-label="Page Down" title="Page Down: Scroll down one full screen">
+                                    <button type="button" class="ext-key-chip" data-key="{PgDn}" data-label="Page Down"
+                                        title="Page Down: Scroll down one full screen">
                                         <span class="key-name">Page Down</span>
                                     </button>
-                                    <button type="button" class="ext-key-chip" data-key="{PrintScreen}" data-label="Print Screen" title="Print Screen: Capture screen">
+                                    <button type="button" class="ext-key-chip" data-key="{PrintScreen}"
+                                        data-label="Print Screen" title="Print Screen: Capture screen">
                                         <span class="key-name">PrtScn</span>
                                     </button>
-                                    <button type="button" class="ext-key-chip" data-key="{ScrollLock}" data-label="Scroll Lock" title="Scroll Lock: Toggle scroll lock">
+                                    <button type="button" class="ext-key-chip" data-key="{ScrollLock}"
+                                        data-label="Scroll Lock" title="Scroll Lock: Toggle scroll lock">
                                         <span class="key-name">Scroll Lock</span>
                                     </button>
-                                    <button type="button" class="ext-key-chip" data-key="{Pause}" data-label="Pause" title="Pause / Break">
+                                    <button type="button" class="ext-key-chip" data-key="{Pause}" data-label="Pause"
+                                        title="Pause / Break">
                                         <span class="key-name">Pause</span>
                                     </button>
-                                    <button type="button" class="ext-key-chip" data-key="{NumLock}" data-label="Num Lock" title="Num Lock: Toggle numeric keypad">
+                                    <button type="button" class="ext-key-chip" data-key="{NumLock}"
+                                        data-label="Num Lock" title="Num Lock: Toggle numeric keypad">
                                         <span class="key-name">Num Lock</span>
                                     </button>
                                 </div>
@@ -1834,7 +1833,7 @@
                     <div class="studio-header-divider"></div>
                     <div class="omm-header-titles">
                         <div class="omm-title-badge-row">
-                            <span class="omm-title-tag">LOGITECH HARDWARE ONBOARD MEMORY</span>
+                            <span class="omm-title-tag">ONBOARD MEMORY</span>
                             <span class="omm-device-pill" id="nativeHidDeviceName">G502 X</span>
                             <span class="omm-status-pill" id="nativeHidDeviceStatus">● Hardware Mode</span>
                         </div>
@@ -1848,28 +1847,28 @@
                         <svg class="svg-icon svg-icon-xs">
                             <use href="#icon-refresh-cw"></use>
                         </svg>
-                        <span>↻ Read from Mouse</span>
+                        <span>Read from Mouse</span>
                     </button>
                     <button type="button" class="native-tool-btn" id="btnResetToDefaults"
                         title="Reset bindings in app to clean factory defaults">
                         <svg class="svg-icon svg-icon-xs">
                             <use href="#icon-refresh-cw"></use>
                         </svg>
-                        <span>↺ Factory Defaults</span>
+                        <span>Factory Defaults</span>
                     </button>
                     <button type="button" class="native-flash-hero-btn" id="btnAutoFlashLogitech"
                         title="Preset virtual keys F13–F21">
-                        <svg class="svg-icon">
+                        <svg class="svg-icon svg-icon-xs">
                             <use href="#icon-zap"></use>
                         </svg>
-                        <span id="txtAutoFlashBtn">⚡ Preset F13–F21</span>
+                        <span id="txtAutoFlashBtn">Preset F13–F21</span>
                     </button>
                     <button type="button" class="native-tool-btn primary" id="btnApplyAllOnboard"
                         title="Save and apply all button mappings to Studio">
                         <svg class="svg-icon svg-icon-xs">
                             <use href="#icon-check"></use>
                         </svg>
-                        <span>⚡ Apply All</span>
+                        <span>Apply All</span>
                     </button>
                     <button type="button" class="studio-header-btn secondary" id="btnDoneOmmModal">Done</button>
                 </div>
@@ -1894,7 +1893,7 @@
                         <svg class="svg-icon svg-icon-xs">
                             <use href="#icon-zap"></use>
                         </svg>
-                        <span id="txtMakeProfileActive">⚡ Set Active on Mouse</span>
+                        <span id="txtMakeProfileActive">Set Active on Mouse</span>
                     </button>
                 </div>
             </div>
@@ -2286,369 +2285,396 @@
         </div>
     </div>
 
-    <!-- STUDIO SETTINGS MODAL -->
-    <div class="modal-backdrop" id="studioSettingsModal" style="display: none;">
+    <!-- STUDIO SETTINGS FULL-PAGE WORKSTATION -->
+    <div class="modal-backdrop settings-fullpage-backdrop" id="studioSettingsModal" style="display: none;">
         <div class="modal-dialog settings-dialog">
-            <div class="modal-header">
-                <div class="modal-header-titles">
-                    <span class="modal-title"><svg class="svg-icon">
-                            <use href="#icon-settings"></use>
-                        </svg> STUDIO SETTINGS & TOOLS</span>
-                    <span class="modal-subtitle">Configure mouse layout, pointer calibration, hardware F-keys, backups,
-                        and app behavior</span>
+            <div class="modal-header settings-fullpage-header">
+                <div class="settings-header-left">
+                    <button type="button" class="studio-nav-back-btn" id="btnSettingsModalClose"
+                        title="Return to Studio (Esc)">
+                        <svg class="svg-icon">
+                            <use href="#icon-arrow-left"></use>
+                        </svg>
+                        <span>BACK TO STUDIO</span>
+                    </button>
+                    <div class="studio-header-divider"></div>
+                    <div class="modal-header-titles">
+                        <span class="modal-title"><svg class="svg-icon">
+                                <use href="#icon-settings"></use>
+                            </svg> STUDIO SETTINGS & TOOLS</span>
+                        <span class="modal-subtitle">Configure mouse layout, pointer calibration, hardware F-keys,
+                            backups, and app behavior</span>
+                    </div>
                 </div>
-                <button type="button" class="modal-close-btn" id="btnSettingsModalClose" title="Close Settings"><svg
-                        class="svg-icon">
-                        <use href="#icon-x"></use>
-                    </svg></button>
+                <button type="button" class="studio-header-btn primary" id="btnSettingsCloseFooter">
+                    <svg class="svg-icon svg-icon-xs">
+                        <use href="#icon-check"></use>
+                    </svg>
+                    <span>Done</span>
+                </button>
             </div>
 
             <div class="settings-modal-body">
-                <!-- Section 1: Mouse Hardware & Visual Layout -->
-                <div class="settings-group-title">MOUSE HARDWARE & DIAGRAM</div>
-                <div class="settings-grid">
-                    <!-- Tile 1: Mouse Image & Models -->
-                    <div class="settings-card clickable" id="cardSettingsMouseImg">
-                        <div class="settings-card-header">
-                            <div class="settings-card-icon img-icon"><svg class="svg-icon">
-                                    <use href="#icon-image"></use>
-                                </svg></div>
-                            <div class="settings-card-content">
-                                <div class="settings-card-title">Mouse Diagram & Presets</div>
-                                <div class="settings-card-desc">Choose from popular multi-button mouse models or upload
-                                    your own diagram.</div>
+                <div class="settings-page-container">
+                    <!-- Section 1: Mouse Hardware & Visual Layout -->
+                    <div class="settings-group-title">MOUSE HARDWARE & DIAGRAM</div>
+                    <div class="settings-grid">
+                        <!-- Tile 1: Mouse Image & Models -->
+                        <div class="settings-card clickable" id="cardSettingsMouseImg">
+                            <div class="settings-card-header">
+                                <div class="settings-card-icon img-icon"><svg class="svg-icon">
+                                        <use href="#icon-image"></use>
+                                    </svg></div>
+                                <div class="settings-card-content">
+                                    <div class="settings-card-title">Mouse Diagram & Presets</div>
+                                    <div class="settings-card-desc">Choose from popular multi-button mouse models or
+                                        upload
+                                        your own diagram.</div>
+                                </div>
                             </div>
-                        </div>
-                        <button type="button" class="settings-action-btn" id="btnChangeMouseImage">
-                            <span>Open Gallery</span>
-                            <span class="btn-arrow">→</span>
-                        </button>
-                    </div>
-
-                    <!-- Tile 2: Add Custom Button -->
-                    <div class="settings-card clickable" id="cardSettingsAddBtn">
-                        <div class="settings-card-header">
-                            <div class="settings-card-icon add-icon"><svg class="svg-icon">
-                                    <use href="#icon-plus"></use>
-                                </svg></div>
-                            <div class="settings-card-content">
-                                <div class="settings-card-title">Custom Mouse Buttons</div>
-                                <div class="settings-card-desc">Add new physical or virtual buttons to the layout with
-                                    custom callout tags and virtual F-key assignments.</div>
-                            </div>
-                        </div>
-                        <button type="button" class="settings-action-btn" id="btnAddCustomButton">
-                            <span>Add Button</span>
-                            <span class="btn-arrow">→</span>
-                        </button>
-                    </div>
-
-                    <!-- Tile 3: Pointer Calibration -->
-                    <div class="settings-card clickable" id="cardSettingsCalibrate">
-                        <div class="settings-card-header">
-                            <div class="settings-card-icon calib-icon"><svg class="svg-icon">
-                                    <use href="#icon-crosshair"></use>
-                                </svg></div>
-                            <div class="settings-card-content">
-                                <div class="settings-card-title">Pointer & Card Alignment</div>
-                                <div class="settings-card-desc">Manually adjust target hotspot dots and callout card
-                                    positions directly on the diagram with pixel precision.</div>
-                            </div>
-                        </div>
-                        <button type="button" class="settings-action-btn calib" id="btnCalibratePointers">
-                            <span>Launch Calibrator</span>
-                            <span class="btn-arrow">→</span>
-                        </button>
-                    </div>
-
-                    <!-- Tile 4: Hardware Memory Setup -->
-                    <div class="settings-card clickable" id="cardSettingsOmm">
-                        <div class="settings-card-header">
-                            <div class="settings-card-icon omm-icon"><svg class="svg-icon">
-                                    <use href="#icon-zap"></use>
-                                </svg></div>
-                            <div class="settings-card-content">
-                                <div class="settings-card-title">Hardware Memory Setup</div>
-                                <div class="settings-card-desc">Setup onboard mouse memory keys (F13–F24) with virtual
-                                    bindings for background interception.</div>
-                            </div>
-                        </div>
-                        <button type="button" class="settings-action-btn omm" id="btnOpenOmmSetup">
-                            <span>Pairing Setup</span>
-                            <span class="btn-arrow">→</span>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Section 2: Data & Studio Management -->
-                <div class="settings-group-title" style="margin-top: 24px;">STUDIO DATA & SYSTEM OPTIONS</div>
-                <div class="settings-grid">
-                    <!-- Tile 5: Backup & Restore -->
-                    <div class="settings-card clickable" id="cardSettingsBackup">
-                        <div class="settings-card-header">
-                            <div class="settings-card-icon backup-icon"><svg class="svg-icon">
-                                    <use href="#icon-archive"></use>
-                                </svg></div>
-                            <div class="settings-card-content">
-                                <div class="settings-card-title">Backup & Restore Studio</div>
-                                <div class="settings-card-desc">Export or import all your app profiles, macros, custom
-                                    mouse layouts, and preferences to a portable backup file.</div>
-                            </div>
-                        </div>
-                        <button type="button" class="settings-action-btn backup" id="btnToolbarBackup">
-                            <span>Backup / Restore</span>
-                            <span class="btn-arrow">→</span>
-                        </button>
-                    </div>
-
-                    <!-- Tile: Global Profile Switch Notification Mode -->
-                    <div class="settings-card notification-mode-tile" id="cardSettingsNotificationMode">
-                        <div class="settings-card-header">
-                            <div class="settings-card-icon notif-icon">
-                                <svg class="svg-icon">
-                                    <use href="#icon-bell"></use>
-                                </svg>
-                            </div>
-                            <div class="settings-card-content">
-                                <div class="settings-card-title">Profile Switch Notification</div>
-                                <div class="settings-card-desc">Choose what appears on-screen when switching profiles across all applications</div>
-                            </div>
-                        </div>
-                        <div class="settings-segmented-group" id="notificationModeGroup">
-                            <button type="button" class="settings-seg-btn active" data-mode="text" title="Show profile name and target application details">
-                                <svg class="svg-icon svg-icon-xs"><use href="#icon-type"></use></svg>
-                                <span>Text & Details</span>
+                            <button type="button" class="settings-action-btn" id="btnChangeMouseImage">
+                                <span>Open Gallery</span>
+                                <span class="btn-arrow">→</span>
                             </button>
-                            <button type="button" class="settings-seg-btn" data-mode="icon" title="Show compact floating app icon HUD with no text">
-                                <svg class="svg-icon svg-icon-xs"><use href="#icon-image"></use></svg>
-                                <span>Icon Only HUD</span>
+                        </div>
+
+                        <!-- Tile 2: Add Custom Button -->
+                        <div class="settings-card clickable" id="cardSettingsAddBtn">
+                            <div class="settings-card-header">
+                                <div class="settings-card-icon add-icon"><svg class="svg-icon">
+                                        <use href="#icon-plus"></use>
+                                    </svg></div>
+                                <div class="settings-card-content">
+                                    <div class="settings-card-title">Custom Mouse Buttons</div>
+                                    <div class="settings-card-desc">Add new physical or virtual buttons to the layout
+                                        with
+                                        custom callout tags and virtual F-key assignments.</div>
+                                </div>
+                            </div>
+                            <button type="button" class="settings-action-btn" id="btnAddCustomButton">
+                                <span>Add Button</span>
+                                <span class="btn-arrow">→</span>
                             </button>
-                            <button type="button" class="settings-seg-btn" data-mode="disabled" title="Completely disable on-screen notifications when switching profiles">
-                                <svg class="svg-icon svg-icon-xs"><use href="#icon-bell-off"></use></svg>
-                                <span>Disabled</span>
+                        </div>
+
+                        <!-- Tile 3: Pointer Calibration -->
+                        <div class="settings-card clickable" id="cardSettingsCalibrate">
+                            <div class="settings-card-header">
+                                <div class="settings-card-icon calib-icon"><svg class="svg-icon">
+                                        <use href="#icon-crosshair"></use>
+                                    </svg></div>
+                                <div class="settings-card-content">
+                                    <div class="settings-card-title">Pointer & Card Alignment</div>
+                                    <div class="settings-card-desc">Manually adjust target hotspot dots and callout card
+                                        positions directly on the diagram with pixel precision.</div>
+                                </div>
+                            </div>
+                            <button type="button" class="settings-action-btn calib" id="btnCalibratePointers">
+                                <span>Launch Calibrator</span>
+                                <span class="btn-arrow">→</span>
+                            </button>
+                        </div>
+
+                        <!-- Tile 4: Hardware Memory Setup -->
+                        <div class="settings-card clickable" id="cardSettingsOmm">
+                            <div class="settings-card-header">
+                                <div class="settings-card-icon omm-icon"><svg class="svg-icon">
+                                        <use href="#icon-zap"></use>
+                                    </svg></div>
+                                <div class="settings-card-content">
+                                    <div class="settings-card-title">Hardware Memory Setup</div>
+                                    <div class="settings-card-desc">Setup onboard mouse memory keys (F13–F24) with
+                                        virtual
+                                        bindings for background interception.</div>
+                                </div>
+                            </div>
+                            <button type="button" class="settings-action-btn omm" id="btnOpenOmmSetup">
+                                <span>Pairing Setup</span>
+                                <span class="btn-arrow">→</span>
                             </button>
                         </div>
                     </div>
 
-                    <!-- Tile 6: App Behavior Quick Toggles -->
-                    <div class="settings-card preferences-tile">
-                        <div class="settings-card-header">
-                            <div class="settings-card-icon pref-icon"><svg class="svg-icon">
-                                    <use href="#icon-shield"></use>
-                                </svg></div>
-                            <div class="settings-card-content">
-                                <div class="settings-card-title">Studio Focus & Safety</div>
-                                <div class="settings-card-desc">Control action execution while the Studio window has
-                                    focus and configure notifications.</div>
+                    <!-- Section 2: Data & Studio Management -->
+                    <div class="settings-group-title" style="margin-top: 24px;">STUDIO DATA & SYSTEM OPTIONS</div>
+                    <div class="settings-grid">
+                        <!-- Tile 5: Backup & Restore -->
+                        <div class="settings-card clickable" id="cardSettingsBackup">
+                            <div class="settings-card-header">
+                                <div class="settings-card-icon backup-icon"><svg class="svg-icon">
+                                        <use href="#icon-archive"></use>
+                                    </svg></div>
+                                <div class="settings-card-content">
+                                    <div class="settings-card-title">Backup & Restore Studio</div>
+                                    <div class="settings-card-desc">Export or import all your app profiles, macros,
+                                        custom
+                                        mouse layouts, and preferences to a portable backup file.</div>
+                                </div>
                             </div>
+                            <button type="button" class="settings-action-btn backup" id="btnToolbarBackup">
+                                <span>Backup / Restore</span>
+                                <span class="btn-arrow">→</span>
+                            </button>
                         </div>
-                        <div class="settings-toggles-row">
-                            <label class="settings-pill-toggle"
-                                title="Prevent actions from triggering when Studio is focused">
-                                <input type="checkbox" id="chkSettingsMute" checked>
-                                <span class="pill-dot"></span>
-                                <span><svg class="svg-icon svg-icon-xs">
-                                        <use href="#icon-shield"></use>
-                                    </svg> Test in Focus</span>
-                            </label>
-                            <label class="settings-pill-toggle"
-                                title="Show on-screen notification HUD for profile switches">
-                                <input type="checkbox" id="chkSettingsOSD" checked>
-                                <span class="pill-dot"></span>
-                                <span><svg class="svg-icon svg-icon-xs">
+
+                        <!-- Tile: Global Profile Switch Notification Mode -->
+                        <div class="settings-card notification-mode-tile" id="cardSettingsNotificationMode">
+                            <div class="settings-card-header">
+                                <div class="settings-card-icon notif-icon">
+                                    <svg class="svg-icon">
                                         <use href="#icon-bell"></use>
-                                    </svg> Notifications</span>
-                            </label>
-                            <label class="settings-pill-toggle" title="Keep Studio window pinned above other windows">
-                                <input type="checkbox" id="chkSettingsTop">
-                                <span class="pill-dot"></span>
-                                <span><svg class="svg-icon svg-icon-xs">
-                                        <use href="#icon-pin"></use>
-                                    </svg> Always On Top</span>
-                            </label>
-                            <label class="settings-pill-toggle"
-                                title="Automatically start My Mouse My Choice when Windows logs in">
-                                <input type="checkbox" id="chkSettingsStartup">
-                                <span class="pill-dot"></span>
-                                <span><svg class="svg-icon svg-icon-xs">
-                                        <use href="#icon-zap"></use>
-                                    </svg> Run at Startup</span>
-                            </label>
-                            <label class="settings-pill-toggle"
-                                title="Force the mouse diagram and UI to visually react to clicks when Studio is open in the background (off by default to maximize gaming FPS; never reacts when minimized to the clock tray)">
-                                <input type="checkbox" id="chkSettingsReactUnfocused">
-                                <span class="pill-dot"></span>
-                                <span><svg class="svg-icon svg-icon-xs">
-                                        <use href="#icon-mouse"></use>
-                                    </svg> React When Unfocused</span>
-                            </label>
-                        </div>
-                    </div>
-
-                    <!-- Tile 7: Game Compatibility & Keystroke Delay -->
-                    <div class="settings-card game-delay-tile" id="cardSettingsGameDelay">
-                        <div class="settings-card-header">
-                            <div class="settings-card-icon game-icon"><svg class="svg-icon">
-                                    <use href="#icon-zap"></use>
-                                </svg></div>
-                            <div class="settings-card-content">
-                                <div class="settings-card-title">Game Input & Keystroke Delay</div>
-                                <div class="settings-card-desc">Minimum hold duration and pacing for single keys and
-                                    combinations. Prevents 60Hz/144Hz games from dropping rapid taps or chord keys.
+                                    </svg>
+                                </div>
+                                <div class="settings-card-content">
+                                    <div class="settings-card-title">Profile Switch Notification</div>
+                                    <div class="settings-card-desc">Choose what appears on-screen when switching
+                                        profiles across all applications</div>
                                 </div>
                             </div>
-                        </div>
-                        <div class="settings-delay-controls">
-                            <div class="delay-input-group">
-                                <input type="number" id="inputGameKeyDelay" class="settings-delay-num" min="0" max="200"
-                                    step="5" value="20">
-                                <span class="delay-unit">ms</span>
-                            </div>
-                            <div class="delay-preset-pills" id="gameDelayPresetPills">
-                                <button type="button" class="preset-pill" data-delay="0">0 ms (Instant)</button>
-                                <button type="button" class="preset-pill" data-delay="15">15 ms</button>
-                                <button type="button" class="preset-pill active" data-delay="20">20 ms
-                                    (Default)</button>
-                                <button type="button" class="preset-pill" data-delay="35">35 ms</button>
-                                <button type="button" class="preset-pill" data-delay="50">50 ms (Safe)</button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Tile 8: Window Hover Focus (Focus Follows Mouse) -->
-                    <div class="settings-card hover-focus-tile" id="cardSettingsHoverFocus">
-                        <div class="settings-card-header">
-                            <div class="settings-card-icon hover-icon"><svg class="svg-icon">
-                                    <use href="#icon-crosshair"></use>
-                                </svg></div>
-                            <div class="settings-card-content">
-                                <div class="settings-card-title">Window Hover Focus (Focus Follows Mouse)</div>
-                                <div class="settings-card-desc">Automatically bring windows to the foreground when
-                                    hovering over them. Can be set globally or activated per profile.
-                                </div>
-                            </div>
-                        </div>
-                        <div class="settings-hover-focus-controls">
-                            <div class="hover-focus-mode-group">
-                                <span class="hover-focus-label">ACTIVATION MODE:</span>
-                                <div class="hover-focus-pills" id="hoverFocusModePills">
-                                    <button type="button" class="preset-pill" data-mode="off">Disabled</button>
-                                    <button type="button" class="preset-pill active" data-mode="profile">Per Profile
-                                        (Recommended)</button>
-                                    <button type="button" class="preset-pill" data-mode="all">Always Active
-                                        (All)</button>
-                                </div>
-                            </div>
-                            <div class="hover-focus-delay-group">
-                                <div class="delay-lbl-col">
-                                    <span class="hover-focus-label">HOVER DELAY:</span>
-                                    <span class="hover-focus-sub">Dwell time before focusing</span>
-                                </div>
-                                <div class="settings-delay-controls" style="margin-top: 6px;">
-                                    <div class="delay-input-group">
-                                        <input type="number" id="inputHoverFocusDelay" class="settings-delay-num"
-                                            min="0" max="1000" step="10" value="120">
-                                        <span class="delay-unit">ms</span>
-                                    </div>
-                                    <div class="delay-preset-pills" id="hoverFocusDelayPresetPills">
-                                        <button type="button" class="preset-pill" data-delay="50">50 ms (Fast)</button>
-                                        <button type="button" class="preset-pill active" data-delay="120">120 ms
-                                            (Default)</button>
-                                        <button type="button" class="preset-pill" data-delay="250">250 ms
-                                            (Safe)</button>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Tile 9: Kernel Driver Mode (Interception Filter) -->
-                    <div class="settings-card driver-tile" id="cardSettingsInterceptionDriver">
-                        <div class="settings-card-header">
-                            <div class="settings-card-icon driver-icon"><svg class="svg-icon">
-                                    <use href="#icon-zap"></use>
-                                </svg></div>
-                            <div class="settings-card-content" style="flex: 1;">
-                                <div
-                                    style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                                    <div class="settings-card-title">Interception Kernel Driver Mode</div>
-                                    <span class="driver-status-badge inactive"
-                                        id="badgeInterceptionDriver">Checking...</span>
-                                </div>
-                                <div class="settings-card-desc">Routes simulated mouse clicks and keyboard keystrokes
-                                    directly through low-level Windows kernel filter drivers (<code>mouclass.sys</code>
-                                    & <code>kbdclass.sys</code>). Injects true hardware-level input with zero synthetic
-                                    flags (<code>flags = 0</code>), ensuring seamless compatibility with elevated
-                                    windows, protected applications, anti-cheat systems, and games using raw input.
-                                </div>
-                            </div>
-                        </div>
-                        <div class="settings-driver-row">
-                            <label class="settings-pill-toggle"
-                                title="Enable hardware-level input injection via Interception kernel driver">
-                                <input type="checkbox" id="chkSettingsInterceptionDriver">
-                                <span class="pill-dot"></span>
-                                <span><svg class="svg-icon svg-icon-xs">
-                                        <use href="#icon-zap"></use>
-                                    </svg> Enable Kernel Mode</span>
-                            </label>
-                            <div style="display: flex; align-items: center; gap: 10px;">
-                                <button type="button" class="preset-pill driver-install-btn"
-                                    id="btnInstallInterceptionDriver"
-                                    title="Install the signed Interception kernel filter driver (requires 1-time reboot)">
+                            <div class="settings-segmented-group" id="notificationModeGroup">
+                                <button type="button" class="settings-seg-btn active" data-mode="text"
+                                    title="Show profile name and target application details">
                                     <svg class="svg-icon svg-icon-xs">
-                                        <use href="#icon-download"></use>
-                                    </svg> Install Driver
+                                        <use href="#icon-type"></use>
+                                    </svg>
+                                    <span>Text & Details</span>
                                 </button>
-                                <span class="settings-driver-note" id="noteInterceptionDriver">Requires 1-time driver
-                                    installation & reboot.</span>
+                                <button type="button" class="settings-seg-btn" data-mode="icon"
+                                    title="Show compact floating app icon HUD with no text">
+                                    <svg class="svg-icon svg-icon-xs">
+                                        <use href="#icon-image"></use>
+                                    </svg>
+                                    <span>Icon Only HUD</span>
+                                </button>
+                                <button type="button" class="settings-seg-btn" data-mode="disabled"
+                                    title="Completely disable on-screen notifications when switching profiles">
+                                    <svg class="svg-icon svg-icon-xs">
+                                        <use href="#icon-bell-off"></use>
+                                    </svg>
+                                    <span>Disabled</span>
+                                </button>
                             </div>
                         </div>
-                    </div>
 
-                    <!-- Tile 10: Snap Tap (A / D SOCD Cleaner) -->
-                    <div class="settings-card snap-tap-tile" id="cardSettingsSnapTap">
-                        <div class="settings-card-header">
-                            <div class="settings-card-icon snap-tap-icon"><svg class="svg-icon">
-                                    <use href="#icon-crosshair"></use>
-                                </svg></div>
-                            <div class="settings-card-content" style="flex: 1;">
-                                <div
-                                    style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                                    <div class="settings-card-title">Snap Tap (A / D SOCD Cleaner)</div>
-                                    <label class="switch-toggle" title="Toggle Snap Tap SOCD Counter-Strafing">
-                                        <input type="checkbox" id="chkSettingsSnapTap">
-                                        <span class="switch-slider"></span>
-                                    </label>
+                        <!-- Tile 6: App Behavior Quick Toggles -->
+                        <div class="settings-card preferences-tile">
+                            <div class="settings-card-header">
+                                <div class="settings-card-icon pref-icon"><svg class="svg-icon">
+                                        <use href="#icon-shield"></use>
+                                    </svg></div>
+                                <div class="settings-card-content">
+                                    <div class="settings-card-title">Studio Focus & Safety</div>
+                                    <div class="settings-card-desc">Control action execution while the Studio window has
+                                        focus and configure notifications.</div>
                                 </div>
-                                <div class="settings-card-desc">
-                                    Prioritizes the last pressed directional key between <strong>A</strong> and
-                                    <strong>D</strong> when both are held simultaneously (emulating Razer Snap Tap &amp;
-                                    Wooting SOCD). Releasing one key instantly resumes the other without stopping,
-                                    giving you instantaneous counter-strafing in FPS games.
+                            </div>
+                            <div class="settings-toggles-row">
+                                <label class="settings-pill-toggle"
+                                    title="Prevent actions from triggering when Studio is focused">
+                                    <input type="checkbox" id="chkSettingsMute" checked>
+                                    <span class="pill-dot"></span>
+                                    <span><svg class="svg-icon svg-icon-xs">
+                                            <use href="#icon-shield"></use>
+                                        </svg> Test in Focus</span>
+                                </label>
+                                <label class="settings-pill-toggle"
+                                    title="Show on-screen notification HUD for profile switches">
+                                    <input type="checkbox" id="chkSettingsOSD" checked>
+                                    <span class="pill-dot"></span>
+                                    <span><svg class="svg-icon svg-icon-xs">
+                                            <use href="#icon-bell"></use>
+                                        </svg> Notifications</span>
+                                </label>
+                                <label class="settings-pill-toggle"
+                                    title="Keep Studio window pinned above other windows">
+                                    <input type="checkbox" id="chkSettingsTop">
+                                    <span class="pill-dot"></span>
+                                    <span><svg class="svg-icon svg-icon-xs">
+                                            <use href="#icon-pin"></use>
+                                        </svg> Always On Top</span>
+                                </label>
+                                <label class="settings-pill-toggle"
+                                    title="Automatically start My Mouse My Choice when Windows logs in">
+                                    <input type="checkbox" id="chkSettingsStartup">
+                                    <span class="pill-dot"></span>
+                                    <span><svg class="svg-icon svg-icon-xs">
+                                            <use href="#icon-zap"></use>
+                                        </svg> Run at Startup</span>
+                                </label>
+                                <label class="settings-pill-toggle"
+                                    title="Force the mouse diagram and UI to visually react to clicks when Studio is open in the background (off by default to maximize gaming FPS; never reacts when minimized to the clock tray)">
+                                    <input type="checkbox" id="chkSettingsReactUnfocused">
+                                    <span class="pill-dot"></span>
+                                    <span><svg class="svg-icon svg-icon-xs">
+                                            <use href="#icon-mouse"></use>
+                                        </svg> React When Unfocused</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Tile 7: Game Compatibility & Keystroke Delay -->
+                        <div class="settings-card game-delay-tile" id="cardSettingsGameDelay">
+                            <div class="settings-card-header">
+                                <div class="settings-card-icon game-icon"><svg class="svg-icon">
+                                        <use href="#icon-zap"></use>
+                                    </svg></div>
+                                <div class="settings-card-content">
+                                    <div class="settings-card-title">Game Input & Keystroke Delay</div>
+                                    <div class="settings-card-desc">Minimum hold duration and pacing for single keys and
+                                        combinations. Prevents 60Hz/144Hz games from dropping rapid taps or chord keys.
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="settings-delay-controls">
+                                <div class="delay-input-group">
+                                    <input type="number" id="inputGameKeyDelay" class="settings-delay-num" min="0"
+                                        max="200" step="5" value="20">
+                                    <span class="delay-unit">ms</span>
+                                </div>
+                                <div class="delay-preset-pills" id="gameDelayPresetPills">
+                                    <button type="button" class="preset-pill" data-delay="0">0 ms (Instant)</button>
+                                    <button type="button" class="preset-pill" data-delay="15">15 ms</button>
+                                    <button type="button" class="preset-pill active" data-delay="20">20 ms
+                                        (Default)</button>
+                                    <button type="button" class="preset-pill" data-delay="35">35 ms</button>
+                                    <button type="button" class="preset-pill" data-delay="50">50 ms (Safe)</button>
                                 </div>
                             </div>
                         </div>
-                        <div class="settings-card-footer"
-                            style="display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.06); font-size: 11px; color: var(--text-muted);">
-                            <span><svg class="svg-icon svg-icon-xs" style="vertical-align: middle; margin-right: 4px;">
-                                    <use href="#icon-alert-triangle"></use>
-                                </svg> Note: Check game / league rules (e.g., CS2) before enabling in competitive
-                                matchmaking.</span>
-                            <span class="badge" id="snapTapStatusBadge"
-                                style="background: rgba(255,255,255,0.06); padding: 2px 8px; border-radius: 4px; font-weight: 600; letter-spacing: 0.5px;">DISABLED</span>
+
+                        <!-- Tile 8: Window Hover Focus (Focus Follows Mouse) -->
+                        <div class="settings-card hover-focus-tile" id="cardSettingsHoverFocus">
+                            <div class="settings-card-header">
+                                <div class="settings-card-icon hover-icon"><svg class="svg-icon">
+                                        <use href="#icon-crosshair"></use>
+                                    </svg></div>
+                                <div class="settings-card-content">
+                                    <div class="settings-card-title">Window Hover Focus (Focus Follows Mouse)</div>
+                                    <div class="settings-card-desc">Automatically bring windows to the foreground when
+                                        hovering over them. Can be set globally or activated per profile.
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="settings-hover-focus-controls">
+                                <div class="hover-focus-mode-group">
+                                    <span class="hover-focus-label">ACTIVATION MODE:</span>
+                                    <div class="hover-focus-pills" id="hoverFocusModePills">
+                                        <button type="button" class="preset-pill" data-mode="off">Disabled</button>
+                                        <button type="button" class="preset-pill active" data-mode="profile">Per Profile
+                                            (Recommended)</button>
+                                        <button type="button" class="preset-pill" data-mode="all">Always Active
+                                            (All)</button>
+                                    </div>
+                                </div>
+                                <div class="hover-focus-delay-group">
+                                    <div class="delay-lbl-col">
+                                        <span class="hover-focus-label">HOVER DELAY:</span>
+                                        <span class="hover-focus-sub">Dwell time before focusing</span>
+                                    </div>
+                                    <div class="settings-delay-controls" style="margin-top: 6px;">
+                                        <div class="delay-input-group">
+                                            <input type="number" id="inputHoverFocusDelay" class="settings-delay-num"
+                                                min="0" max="1000" step="10" value="120">
+                                            <span class="delay-unit">ms</span>
+                                        </div>
+                                        <div class="delay-preset-pills" id="hoverFocusDelayPresetPills">
+                                            <button type="button" class="preset-pill" data-delay="50">50 ms
+                                                (Fast)</button>
+                                            <button type="button" class="preset-pill active" data-delay="120">120 ms
+                                                (Default)</button>
+                                            <button type="button" class="preset-pill" data-delay="250">250 ms
+                                                (Safe)</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Tile 9: Kernel Driver Mode (Interception Filter) -->
+                        <div class="settings-card driver-tile" id="cardSettingsInterceptionDriver">
+                            <div class="settings-card-header">
+                                <div class="settings-card-icon driver-icon"><svg class="svg-icon">
+                                        <use href="#icon-zap"></use>
+                                    </svg></div>
+                                <div class="settings-card-content" style="flex: 1;">
+                                    <div
+                                        style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                                        <div class="settings-card-title">Interception Kernel Driver Mode</div>
+                                        <span class="driver-status-badge inactive"
+                                            id="badgeInterceptionDriver">Checking...</span>
+                                    </div>
+                                    <div class="settings-card-desc">Routes simulated mouse clicks and keyboard
+                                        keystrokes
+                                        directly through low-level Windows kernel filter drivers
+                                        (<code>mouclass.sys</code>
+                                        & <code>kbdclass.sys</code>). Injects true hardware-level input with zero
+                                        synthetic
+                                        flags (<code>flags = 0</code>), ensuring seamless compatibility with elevated
+                                        windows, protected applications, anti-cheat systems, and games using raw input.
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="settings-driver-row">
+                                <label class="settings-pill-toggle"
+                                    title="Enable hardware-level input injection via Interception kernel driver">
+                                    <input type="checkbox" id="chkSettingsInterceptionDriver">
+                                    <span class="pill-dot"></span>
+                                    <span><svg class="svg-icon svg-icon-xs">
+                                            <use href="#icon-zap"></use>
+                                        </svg> Enable Kernel Mode</span>
+                                </label>
+                                <div style="display: flex; align-items: center; gap: 10px;">
+                                    <button type="button" class="preset-pill driver-install-btn"
+                                        id="btnInstallInterceptionDriver"
+                                        title="Install the signed Interception kernel filter driver (requires 1-time reboot)">
+                                        <svg class="svg-icon svg-icon-xs">
+                                            <use href="#icon-download"></use>
+                                        </svg> Install Driver
+                                    </button>
+                                    <span class="settings-driver-note" id="noteInterceptionDriver">Requires 1-time
+                                        driver
+                                        installation & reboot.</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Tile 10: Snap Tap (A / D SOCD Cleaner) -->
+                        <div class="settings-card snap-tap-tile" id="cardSettingsSnapTap">
+                            <div class="settings-card-header">
+                                <div class="settings-card-icon snap-tap-icon"><svg class="svg-icon">
+                                        <use href="#icon-crosshair"></use>
+                                    </svg></div>
+                                <div class="settings-card-content" style="flex: 1;">
+                                    <div
+                                        style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                                        <div class="settings-card-title">Snap Tap (A / D SOCD Cleaner)</div>
+                                        <label class="switch-toggle" title="Toggle Snap Tap SOCD Counter-Strafing">
+                                            <input type="checkbox" id="chkSettingsSnapTap">
+                                            <span class="switch-slider"></span>
+                                        </label>
+                                    </div>
+                                    <div class="settings-card-desc">
+                                        Prioritizes the last pressed directional key between <strong>A</strong> and
+                                        <strong>D</strong> when both are held simultaneously (emulating Razer Snap Tap
+                                        &amp;
+                                        Wooting SOCD). Releasing one key instantly resumes the other without stopping,
+                                        giving you instantaneous counter-strafing in FPS games.
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="settings-card-footer"
+                                style="display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.06); font-size: 11px; color: var(--text-muted);">
+                                <span><svg class="svg-icon svg-icon-xs"
+                                        style="vertical-align: middle; margin-right: 4px;">
+                                        <use href="#icon-alert-triangle"></use>
+                                    </svg> Note: Check game / league rules (e.g., CS2) before enabling in competitive
+                                    matchmaking.</span>
+                                <span class="badge" id="snapTapStatusBadge"
+                                    style="background: rgba(255,255,255,0.06); padding: 2px 8px; border-radius: 4px; font-weight: 600; letter-spacing: 0.5px;">DISABLED</span>
+                            </div>
                         </div>
                     </div>
                 </div>
-            </div>
-
-            <div class="modal-footer"
-                style="padding: 12px 24px; border-top: 1px solid var(--border-subtle); display: flex; justify-content: flex-end;">
-                <button type="button" class="action-pill primary" id="btnSettingsCloseFooter">
-                    <svg class="svg-icon">
-                        <use href="#icon-check"></use>
-                    </svg> Done
-                </button>
             </div>
         </div>
     </div>
@@ -3573,6 +3599,142 @@
 
                     </div>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- App Global Shortcuts Modal -->
+    <div class="modal-backdrop" id="shortcutsModal" style="display: none;">
+        <div class="shortcuts-modal-card" role="dialog" aria-modal="true" aria-labelledby="shortcutsModalTitle">
+            <div class="shortcuts-modal-header">
+                <div class="shortcuts-modal-title-group">
+                    <div class="shortcuts-modal-icon">
+                        <svg class="svg-icon">
+                            <use href="#icon-keyboard"></use>
+                        </svg>
+                    </div>
+                    <div>
+                        <h3 class="shortcuts-modal-title" id="shortcutsModalTitle">Global App Shortcuts</h3>
+                        <div class="shortcuts-modal-subtitle">System-wide hotkeys that work from anywhere in Windows
+                        </div>
+                    </div>
+                </div>
+                <button type="button" class="modal-close-btn" id="btnCloseShortcutsModal" title="Close (Esc)"
+                    aria-label="Close Shortcuts">&times;</button>
+            </div>
+            <div class="shortcuts-modal-body">
+                <div class="shortcuts-rule-banner" id="shortcutsValidationMsg">
+                    <svg class="svg-icon svg-icon-xs">
+                        <use href="#icon-shield"></use>
+                    </svg>
+                    <span>Safety rule: Every shortcut must combine <strong>at least 3 keys</strong> (e.g. Ctrl + Shift +
+                        Key).</span>
+                </div>
+                <div class="shortcut-row" data-shortcut-row="quickRemap">
+                    <div class="shortcut-info">
+                        <span class="shortcut-name">Live Quick Remap</span>
+                        <span class="shortcut-desc">Press any mouse button and immediately assign a new key or action on
+                            the fly.</span>
+                    </div>
+                    <div class="shortcut-controls">
+                        <div class="shortcut-keys" id="shortcutKeys_quickRemap">
+                            <kbd class="shortcut-kbd">Ctrl</kbd><span class="shortcut-plus">+</span>
+                            <kbd class="shortcut-kbd">Shift</kbd><span class="shortcut-plus">+</span>
+                            <kbd class="shortcut-kbd">F1</kbd>
+                        </div>
+                        <button type="button" class="shortcut-edit-btn" data-shortcut-id="quickRemap"
+                            title="Change Live Quick Remap shortcut">Change</button>
+                    </div>
+                </div>
+                <div class="shortcut-row" data-shortcut-row="createProfile">
+                    <div class="shortcut-info">
+                        <span class="shortcut-name">Create App Profile</span>
+                        <span class="shortcut-desc">Instantly create and configure a profile for the currently active
+                            window.</span>
+                    </div>
+                    <div class="shortcut-controls">
+                        <div class="shortcut-keys" id="shortcutKeys_createProfile">
+                            <kbd class="shortcut-kbd">Ctrl</kbd><span class="shortcut-plus">+</span>
+                            <kbd class="shortcut-kbd">Shift</kbd><span class="shortcut-plus">+</span>
+                            <kbd class="shortcut-kbd">F2</kbd>
+                        </div>
+                        <button type="button" class="shortcut-edit-btn" data-shortcut-id="createProfile"
+                            title="Change Create App Profile shortcut">Change</button>
+                    </div>
+                </div>
+                <div class="shortcut-row" data-shortcut-row="toggleStudio">
+                    <div class="shortcut-info">
+                        <span class="shortcut-name">Show / Hide Studio</span>
+                        <span class="shortcut-desc">Toggle the Studio window open or minimize it cleanly to the system
+                            tray.</span>
+                    </div>
+                    <div class="shortcut-controls">
+                        <div class="shortcut-keys" id="shortcutKeys_toggleStudio">
+                            <kbd class="shortcut-kbd">Ctrl</kbd><span class="shortcut-plus">+</span>
+                            <kbd class="shortcut-kbd">Shift</kbd><span class="shortcut-plus">+</span>
+                            <kbd class="shortcut-kbd">F3</kbd>
+                        </div>
+                        <button type="button" class="shortcut-edit-btn" data-shortcut-id="toggleStudio"
+                            title="Change Show / Hide Studio shortcut">Change</button>
+                    </div>
+                </div>
+                <div class="shortcut-row" data-shortcut-row="masterKillswitch">
+                    <div class="shortcut-info">
+                        <span class="shortcut-name">Master App Killswitch</span>
+                        <span class="shortcut-desc">Pause or resume all mouse button intercepts, macros, and
+                            auto-switching.</span>
+                    </div>
+                    <div class="shortcut-controls">
+                        <div class="shortcut-keys" id="shortcutKeys_masterKillswitch">
+                            <kbd class="shortcut-kbd">Ctrl</kbd><span class="shortcut-plus">+</span>
+                            <kbd class="shortcut-kbd">Shift</kbd><span class="shortcut-plus">+</span>
+                            <kbd class="shortcut-kbd">F4</kbd>
+                        </div>
+                        <button type="button" class="shortcut-edit-btn" data-shortcut-id="masterKillswitch"
+                            title="Change Master App Killswitch shortcut">Change</button>
+                    </div>
+                </div>
+                <div class="shortcut-row" data-shortcut-row="quickRemapBShift">
+                    <div class="shortcut-info">
+                        <span class="shortcut-name">Assign as B-Shift Key (in Quick Remap)</span>
+                        <span class="shortcut-desc">Press during Quick Remap Step 2 (after clicking a mouse button) to
+                            set it as your B-Shift modifier.</span>
+                    </div>
+                    <div class="shortcut-controls">
+                        <div class="shortcut-keys" id="shortcutKeys_quickRemapBShift">
+                            <kbd class="shortcut-kbd">Ctrl</kbd><span class="shortcut-plus">+</span>
+                            <kbd class="shortcut-kbd">Shift</kbd><span class="shortcut-plus">+</span>
+                            <kbd class="shortcut-kbd">F5</kbd>
+                        </div>
+                        <button type="button" class="shortcut-edit-btn" data-shortcut-id="quickRemapBShift"
+                            title="Change Assign B-Shift shortcut">Change</button>
+                    </div>
+                </div>
+                <div class="shortcut-row">
+                    <div class="shortcut-info">
+                        <span class="shortcut-name">Cancel / Close Overlay</span>
+                        <span class="shortcut-desc">Cancel Live Quick Remap, stop keystroke recording, or close open
+                            modals.</span>
+                    </div>
+                    <div class="shortcut-controls">
+                        <div class="shortcut-keys">
+                            <kbd class="shortcut-kbd">Esc</kbd>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="shortcuts-modal-footer">
+                <button type="button" class="action-pill secondary" id="btnResetShortcuts"
+                    title="Restore default Ctrl+Shift+F1..F5 shortcuts">
+                    <svg class="svg-icon">
+                        <use href="#icon-refresh-cw"></use>
+                    </svg> Reset Defaults
+                </button>
+                <button type="button" class="action-pill primary" id="btnDoneShortcutsModal">
+                    <svg class="svg-icon">
+                        <use href="#icon-check"></use>
+                    </svg> Done
+                </button>
             </div>
         </div>
     </div>
