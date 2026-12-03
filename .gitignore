@@ -6,6 +6,9 @@ settings.ini
 *.bak
 *.backup
 
+# Runtime-extracted profile icons
+web/icons/
+
 # Old and backup executables
 *.old
 *.old.exe
