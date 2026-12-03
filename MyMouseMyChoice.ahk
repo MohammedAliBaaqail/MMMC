@@ -223,6 +223,7 @@ SetupTrayMenu() {
     Tray.Add("Create Profile for Active App (Ctrl+Shift+F2)", (*) => ProfileEngine.CreateProfileFromFocusedWindow())
     Tray.Add() ; Separator
     
+    Tray.Add("Release Stuck Keys", (*) => ProfileEngine.EmergencyUnstick())
     Tray.Add("Reset Mouse Layout", (*) => OnResetMouseVisual())
     Tray.Add("Reload Controller", (*) => Reload())
     Tray.Add("Exit", (*) => ExitApp())

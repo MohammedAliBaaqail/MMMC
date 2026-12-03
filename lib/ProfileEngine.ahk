@@ -663,6 +663,22 @@ class ProfileEngine {
             try Send("{Blind}{Ctrl up}")
         if (!GetKeyState("Alt", "P") && GetKeyState("Alt") && !this.IsModifierHeldByActiveButton("Alt"))
             try Send("{Blind}{Alt up}")
+        if (!GetKeyState("LWin", "P") && GetKeyState("LWin") && !this.IsModifierHeldByActiveButton("Win"))
+            try Send("{Blind}{LWin up}")
+        if (!GetKeyState("RWin", "P") && GetKeyState("RWin") && !this.IsModifierHeldByActiveButton("Win"))
+            try Send("{Blind}{RWin up}")
+        this.PhysicalButtonStates.Clear()
+        this.ButtonDispatchedLayer.Clear()
+        this.DeactivatedWhileHeld.Clear()
+    }
+
+    static EmergencyUnstick() {
+        this.StopAllRunningMacros()
+        this.ReleaseAllShiftModifiers()
+        this.ReleaseAllHeldButtons()
+        if (IsSet(SnapTap))
+            SnapTap.Reset()
+        OSD.Show("All Keys Released", "Cleared any stuck buttons and modifiers", 1800)
     }
 
     static ToggleMasterSuspension(forceState := "") {
@@ -784,10 +800,6 @@ class ProfileEngine {
         ; Verify all buttons in ShiftHolders are actually physically held
         stuckButtons := []
         for btnId, shiftLayerNum in this.ShiftHolders {
-            ; If button is still physically held down via input hook, it is NOT stuck!
-            if (this.PhysicalButtonStates.Has(btnId) && this.PhysicalButtonStates[btnId])
-                continue
-
             hwKey := this.ButtonToFKeyMap.Has(btnId) ? this.ButtonToFKeyMap[btnId] : btnId
             if (!this.IsKeyPhysicallyDown(hwKey))
                 stuckButtons.Push(btnId)
@@ -795,6 +807,8 @@ class ProfileEngine {
 
         for _, btnId in stuckButtons {
             this.ShiftHolders.Delete(btnId)
+            if (this.PhysicalButtonStates.Has(btnId))
+                this.PhysicalButtonStates.Delete(btnId)
         }
 
         if (this.ShiftHolders.Count = 0) {
@@ -864,7 +878,7 @@ class ProfileEngine {
             return
 
         if (this.ActiveHeldButtons.Count = 0) {
-            ; Check if logical Shift, Ctrl, Alt is stuck down when physically up,
+            ; Check if logical Shift, Ctrl, Alt, Win is stuck down when physically up,
             ; but NEVER unstick if a mouse button mapping is actively holding that modifier!
             if (!GetKeyState("Shift", "P") && GetKeyState("Shift") && !this.IsModifierHeldByActiveButton("Shift"))
                 try Send("{Blind}{Shift up}")
@@ -872,6 +886,10 @@ class ProfileEngine {
                 try Send("{Blind}{Ctrl up}")
             if (!GetKeyState("Alt", "P") && GetKeyState("Alt") && !this.IsModifierHeldByActiveButton("Alt"))
                 try Send("{Blind}{Alt up}")
+            if (!GetKeyState("LWin", "P") && GetKeyState("LWin") && !this.IsModifierHeldByActiveButton("Win"))
+                try Send("{Blind}{LWin up}")
+            if (!GetKeyState("RWin", "P") && GetKeyState("RWin") && !this.IsModifierHeldByActiveButton("Win"))
+                try Send("{Blind}{RWin up}")
             return
         }
 
@@ -881,19 +899,23 @@ class ProfileEngine {
             return
         }
 
-        ; Check if held buttons are still physically held
+        ; Check if held buttons are still physically held (always verify real hardware state)
         stuck := []
         for btnId, releaseCmd in this.ActiveHeldButtons {
-            ; If button is still physically held down via input hook, it is NOT stuck!
-            if (this.PhysicalButtonStates.Has(btnId) && this.PhysicalButtonStates[btnId])
-                continue
-
             hwKey := this.ButtonToFKeyMap.Has(btnId) ? this.ButtonToFKeyMap[btnId] : btnId
             if (!this.IsKeyPhysicallyDown(hwKey))
                 stuck.Push(btnId)
         }
 
         for _, btnId in stuck {
+            this.StopKeyRepeat(btnId)
+            if (this.PhysicalButtonStates.Has(btnId))
+                this.PhysicalButtonStates.Delete(btnId)
+            if (this.ButtonDispatchedLayer.Has(btnId))
+                this.ButtonDispatchedLayer.Delete(btnId)
+            if (this.ActiveHeldPressTimes.Has(btnId))
+                this.ActiveHeldPressTimes.Delete(btnId)
+
             if (this.ActiveHeldButtons.Has(btnId)) {
                 releaseCmd := this.ActiveHeldButtons[btnId]
                 this.ActiveHeldButtons.Delete(btnId)
@@ -906,6 +928,30 @@ class ProfileEngine {
                     releaseCmd := "{" . releaseCmd . " up}"
                 try Send("{Blind}" . releaseCmd)
             }
+        }
+    }
+
+    static SyncPhysicalButtonStates() {
+        if (this.PhysicalButtonStates.Count = 0)
+            return
+
+        stuckPhys := []
+        for btnId, isHeld in this.PhysicalButtonStates {
+            hwKey := this.ButtonToFKeyMap.Has(btnId) ? this.ButtonToFKeyMap[btnId] : btnId
+            if (!this.IsKeyPhysicallyDown(hwKey))
+                stuckPhys.Push(btnId)
+        }
+
+        for _, btnId in stuckPhys {
+            if (this.PhysicalButtonStates.Has(btnId))
+                this.PhysicalButtonStates.Delete(btnId)
+            if (this.ButtonDispatchedLayer.Has(btnId)) {
+                dispLayer := this.ButtonDispatchedLayer[btnId]
+                this.ButtonDispatchedLayer.Delete(btnId)
+                try this.ExecuteButtonEvent(btnId, dispLayer, false)
+            }
+            if (this.DeactivatedWhileHeld.Has(btnId))
+                this.DeactivatedWhileHeld.Delete(btnId)
         }
     }
 
@@ -923,6 +969,7 @@ class ProfileEngine {
 
         this.SyncShiftState()
         this.SyncActiveHeldButtons()
+        this.SyncPhysicalButtonStates()
         this.KeepMemoryWarm()
         this.CheckActiveWindow()
     }
