@@ -56,6 +56,5 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 
-# Rust build artifacts
+# Rust build artifacts (keep rust/bin/ tracked for prebuilt Windows binaries)
 rust/target/
-rust/bin/
