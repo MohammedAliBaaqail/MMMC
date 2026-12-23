@@ -1,0 +1,46 @@
+[package]
+name = "my_mouse_my_choice"
+version = "0.1.0"
+edition = "2021"
+description = "My Mouse My Choice — Low-latency Rust Core Engine"
+
+[lib]
+name = "mmmc_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mmmc-engine"
+path = "src/main.rs"
+
+[[bin]]
+name = "mmmc-studio"
+path = "src/bin/mmmc_studio.rs"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
+egui = "0.31"
+image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "webp"] }
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_Media",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Accessibility",
+    "Win32_Graphics_Gdi",
+] }
+libloading = "0.8"
+crossbeam-channel = "0.5"
+parking_lot = "0.12"
+log = "0.4"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

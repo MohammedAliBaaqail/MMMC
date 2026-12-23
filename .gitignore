@@ -55,3 +55,7 @@ tools/Interception/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Rust build artifacts
+rust/target/
+rust/bin/

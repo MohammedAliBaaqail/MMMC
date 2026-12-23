@@ -1,0 +1,1188 @@
+use crate::config::{
+    AppConfig, FocusOnHoverMode, GlobalShortcutsConfig, NotificationMode, ProfileMeta,
+    SnapTapMode,
+};
+use crate::engine::{ActivityEntry, EngineEvent};
+use crate::tray::is_startup_enabled;
+use crate::ui::theme::{
+    with_alpha, ACCENT_AMBER, ACCENT_BLUE, ACCENT_CYAN, ACCENT_VIOLET, BG_CARD, BG_INPUT,
+    BORDER_BRIGHT, BORDER_SUBTLE, STATUS_ACTIVE, STATUS_DANGER, STATUS_MINT, TEXT_MUTED,
+    TEXT_PRIMARY, TEXT_SECONDARY,
+};
+use egui::{Color32, CornerRadius, RichText, Stroke, Vec2};
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+pub const HW_KEY_OPTIONS: &[&str] = &[
+    "",
+    "F13",
+    "F14",
+    "F15",
+    "F16",
+    "F17",
+    "F18",
+    "F19",
+    "F20",
+    "F21",
+    "F22",
+    "F23",
+    "F24",
+    "MButton",
+    "XButton1",
+    "XButton2",
+    "WheelLeft",
+    "WheelRight",
+    "LeftClick",
+    "RightClick",
+];
+
+pub struct ButtonConfigModal {
+    pub btn_id: String,
+    pub name: String,
+    pub tag: String,
+    pub side: String,
+    pub hw_key: String,
+}
+
+impl ButtonConfigModal {
+    pub fn open_for(config: &AppConfig, btn_id: &str) -> Option<Self> {
+        let b = config.button_layouts.iter().find(|x| x.id == btn_id)?;
+        Some(Self {
+            btn_id: b.id.clone(),
+            name: b.name.clone(),
+            tag: b.tag.clone(),
+            side: b.side.clone(),
+            hw_key: b.hw_key.clone(),
+        })
+    }
+
+    pub fn render(
+        &mut self,
+        ctx: &egui::Context,
+        config: &AppConfig,
+    ) -> (bool, Option<EngineEvent>) {
+        let mut keep_open = true;
+        let mut close_inside = false;
+        let mut event = None;
+
+        egui::Window::new(format!("Configure Hardware Button — {}", self.btn_id))
+            .open(&mut keep_open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                egui::Grid::new("hw_btn_grid")
+                    .num_columns(2)
+                    .spacing([12.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("Name:").color(TEXT_MUTED));
+                        ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(240.0));
+                        ui.end_row();
+
+                        ui.label(RichText::new("Short Tag:").color(TEXT_MUTED));
+                        ui.add(egui::TextEdit::singleline(&mut self.tag).desired_width(120.0));
+                        ui.end_row();
+
+                        ui.label(RichText::new("Card Side:").color(TEXT_MUTED));
+                        ui.horizontal(|ui| {
+                            ui.radio_value(&mut self.side, "left".to_string(), "Left");
+                            ui.radio_value(&mut self.side, "right".to_string(), "Right");
+                        });
+                        ui.end_row();
+
+                        ui.label(RichText::new("Hardware Key:").color(TEXT_MUTED));
+                        let display = if self.hw_key.is_empty() {
+                            "None (Virtual / Scroll)"
+                        } else {
+                            self.hw_key.as_str()
+                        };
+                        egui::ComboBox::from_id_salt("hw_key_combo")
+                            .selected_text(display)
+                            .width(240.0)
+                            .show_ui(ui, |ui| {
+                                for &opt in HW_KEY_OPTIONS {
+                                    let owner = if opt.is_empty() {
+                                        None
+                                    } else {
+                                        config
+                                            .hw_key_to_button
+                                            .get(opt)
+                                            .filter(|b| b.as_str() != self.btn_id)
+                                    };
+                                    let text = if opt.is_empty() {
+                                        "None (Virtual / Scroll)".to_string()
+                                    } else if let Some(b) = owner {
+                                        format!("{opt}  [in use: {b} — reassign]")
+                                    } else {
+                                        opt.to_string()
+                                    };
+                                    ui.selectable_value(&mut self.hw_key, opt.to_string(), text);
+                                }
+                            });
+                        ui.end_row();
+                    });
+
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        close_inside = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let save = egui::Button::new(
+                            RichText::new("Save Button").color(Color32::WHITE).strong(),
+                        )
+                        .fill(ACCENT_BLUE)
+                        .stroke(Stroke::new(1.0_f32, ACCENT_CYAN));
+                        if ui.add(save).clicked() {
+                            event = Some(EngineEvent::UpdateButtonConfig {
+                                btn_id: self.btn_id.clone(),
+                                name: self.name.clone(),
+                                tag: self.tag.clone(),
+                                side: self.side.clone(),
+                                hw_key: self.hw_key.clone(),
+                            });
+                            close_inside = true;
+                        }
+                    });
+                });
+            });
+
+        (keep_open && !close_inside, event)
+    }
+}
+
+pub enum ProfileModalMode {
+    Create,
+    Edit { original_name: String },
+}
+
+pub struct ProfileModal {
+    pub mode: ProfileModalMode,
+    pub name: String,
+    pub target_exe: String,
+    pub desc: String,
+    pub switch_on_hover: bool,
+    pub focus_on_hover: bool,
+    pub osd_icon_only: bool,
+    pub is_default: bool,
+    pub icon: String,
+}
+
+impl ProfileModal {
+    pub fn create() -> Self {
+        Self {
+            mode: ProfileModalMode::Create,
+            name: String::new(),
+            target_exe: String::new(),
+            desc: String::new(),
+            switch_on_hover: false,
+            focus_on_hover: false,
+            osd_icon_only: false,
+            is_default: false,
+            icon: "auto".to_string(),
+        }
+    }
+
+    pub fn edit(name: &str, meta: &ProfileMeta) -> Self {
+        Self {
+            mode: ProfileModalMode::Edit {
+                original_name: name.to_string(),
+            },
+            name: name.to_string(),
+            target_exe: meta.target_exe.clone(),
+            desc: meta.desc.clone(),
+            switch_on_hover: meta.switch_on_hover,
+            focus_on_hover: meta.focus_on_hover,
+            osd_icon_only: meta.osd_icon_only,
+            is_default: meta.is_default,
+            icon: meta.icon.clone(),
+        }
+    }
+
+    pub fn render(&mut self, ctx: &egui::Context) -> (bool, Vec<EngineEvent>) {
+        let mut keep_open = true;
+        let mut close_inside = false;
+        let mut events = Vec::new();
+        let is_create = matches!(self.mode, ProfileModalMode::Create);
+        let heading = if is_create {
+            "Create New Profile"
+        } else {
+            "Edit Profile Settings"
+        };
+
+        egui::Window::new(heading)
+            .open(&mut keep_open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                egui::Grid::new("prof_modal_grid")
+                    .num_columns(2)
+                    .spacing([12.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("Profile Name:").color(TEXT_MUTED));
+                        ui.add_enabled(
+                            is_create || !self.is_default,
+                            egui::TextEdit::singleline(&mut self.name).desired_width(240.0),
+                        );
+                        ui.end_row();
+
+                        ui.label(RichText::new("Target Exe(s):").color(TEXT_MUTED));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.target_exe)
+                                .desired_width(240.0)
+                                .hint_text("e.g. DOOMTheDarkAges.exe"),
+                        );
+                        ui.end_row();
+
+                        if !is_create {
+                            ui.label(RichText::new("Description:").color(TEXT_MUTED));
+                            ui.add(egui::TextEdit::singleline(&mut self.desc).desired_width(240.0));
+                            ui.end_row();
+                        }
+                    });
+
+                if !is_create {
+                    ui.add_space(6.0);
+                    ui.checkbox(&mut self.switch_on_hover, "Switch to profile on mouse hover");
+                    ui.checkbox(&mut self.focus_on_hover, "Focus window on mouse hover");
+                    ui.checkbox(&mut self.osd_icon_only, "OSD icon-only mode");
+                }
+
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if let ProfileModalMode::Edit { ref original_name } = self.mode {
+                        if !self.is_default && !original_name.eq_ignore_ascii_case("Desktop") {
+                            if ui
+                                .button(RichText::new("Delete").color(STATUS_DANGER))
+                                .clicked()
+                            {
+                                events.push(EngineEvent::DeleteProfile(original_name.clone()));
+                                close_inside = true;
+                            }
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let save = egui::Button::new(
+                            RichText::new(if is_create { "Create" } else { "Save" })
+                                .color(Color32::WHITE)
+                                .strong(),
+                        )
+                        .fill(ACCENT_BLUE)
+                        .stroke(Stroke::new(1.0_f32, ACCENT_CYAN));
+                        if ui.add(save).clicked() && !self.name.trim().is_empty() {
+                            match &self.mode {
+                                ProfileModalMode::Create => {
+                                    events.push(EngineEvent::AddProfile {
+                                        name: self.name.trim().to_string(),
+                                        target_exe: self.target_exe.trim().to_string(),
+                                    });
+                                }
+                                ProfileModalMode::Edit { original_name } => {
+                                    let target_name = if original_name != self.name.trim()
+                                        && !self.is_default
+                                    {
+                                        events.push(EngineEvent::RenameProfile {
+                                            old_name: original_name.clone(),
+                                            new_name: self.name.trim().to_string(),
+                                        });
+                                        self.name.trim().to_string()
+                                    } else {
+                                        original_name.clone()
+                                    };
+                                    events.push(EngineEvent::UpdateProfileMeta {
+                                        name: target_name,
+                                        meta: ProfileMeta {
+                                            target_exe: self.target_exe.trim().to_string(),
+                                            icon: self.icon.clone(),
+                                            is_default: self.is_default,
+                                            switch_on_hover: self.switch_on_hover,
+                                            focus_on_hover: self.focus_on_hover,
+                                            osd_icon_only: self.osd_icon_only,
+                                            desc: self.desc.trim().to_string(),
+                                        },
+                                    });
+                                }
+                            }
+                            close_inside = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            close_inside = true;
+                        }
+                    });
+                });
+            });
+
+        (keep_open && !close_inside, events)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsAction {
+    None,
+    StartCalibration,
+    OpenVirtualKeyInjector,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsTab {
+    General,
+    InputHud,
+    Shortcuts,
+}
+
+pub struct SettingsModal {
+    tab: SettingsTab,
+    game_key_delay_ms: u64,
+    use_interception: bool,
+    run_at_startup: bool,
+    focus_mode: FocusOnHoverMode,
+    focus_delay_ms: u64,
+    mouse_image: String,
+
+    notification_mode: NotificationMode,
+    mute_when_focused: bool,
+    snap_tap_enabled: bool,
+    snap_tap_mode: SnapTapMode,
+    snap_tap_dwell_ms: u64,
+
+    shortcuts: GlobalShortcutsConfig,
+    shortcut_error: Option<String>,
+    available_mouse_images: Vec<String>,
+}
+
+impl SettingsModal {
+    pub fn open_from(config: &AppConfig, asset_root: Option<&Path>) -> Self {
+        let mut available_mouse_images = Vec::new();
+        if let Some(root) = asset_root {
+            if let Ok(entries) = std::fs::read_dir(root.join("assets")) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let lower = name.to_ascii_lowercase();
+                    if lower.ends_with(".png")
+                        && !lower.starts_with("screenshot_")
+                        && !lower.starts_with("toggle_")
+                        && lower != "app.png"
+                    {
+                        available_mouse_images.push(name);
+                    }
+                }
+            }
+        }
+        available_mouse_images.sort();
+        if !available_mouse_images.contains(&config.general.mouse_image) {
+            available_mouse_images.insert(0, config.general.mouse_image.clone());
+        }
+
+        Self {
+            tab: SettingsTab::General,
+            game_key_delay_ms: config.general.game_key_delay_ms,
+            use_interception: config.general.use_interception_driver,
+            run_at_startup: is_startup_enabled(),
+            focus_mode: config.general.focus_on_hover_mode,
+            focus_delay_ms: config.general.focus_on_hover_delay_ms,
+            mouse_image: config.general.mouse_image.clone(),
+            notification_mode: config.settings.notification_mode,
+            mute_when_focused: config.settings.mute_when_focused,
+            snap_tap_enabled: config.settings.snap_tap_enabled,
+            snap_tap_mode: config.settings.snap_tap_mode,
+            snap_tap_dwell_ms: config.settings.snap_tap_dwell_ms,
+            shortcuts: config.shortcuts.clone(),
+            shortcut_error: None,
+            available_mouse_images,
+        }
+    }
+
+    pub fn open_on_shortcuts(config: &AppConfig, asset_root: Option<&Path>) -> Self {
+        let mut s = Self::open_from(config, asset_root);
+        s.tab = SettingsTab::Shortcuts;
+        s
+    }
+
+    pub fn render(
+        &mut self,
+        ctx: &egui::Context,
+        interception_available: bool,
+    ) -> (bool, Vec<EngineEvent>, SettingsAction) {
+        let mut keep_open = true;
+        let mut close_inside = false;
+        let mut events = Vec::new();
+        let mut action = SettingsAction::None;
+
+        egui::Window::new("Settings")
+            .open(&mut keep_open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(540.0)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.tab, SettingsTab::General, "General");
+                    ui.selectable_value(&mut self.tab, SettingsTab::InputHud, "Input & HUD");
+                    ui.selectable_value(&mut self.tab, SettingsTab::Shortcuts, "Global Shortcuts");
+                });
+                ui.separator();
+
+                match self.tab {
+                    SettingsTab::General => {
+                        egui::Grid::new("settings_general_grid")
+                            .num_columns(2)
+                            .spacing([14.0, 10.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Game Key Delay:").color(TEXT_MUTED));
+                                ui.add(
+                                    egui::DragValue::new(&mut self.game_key_delay_ms)
+                                        .range(0..=200)
+                                        .suffix(" ms"),
+                                );
+                                ui.end_row();
+
+                                ui.label(RichText::new("Mouse Diagram:").color(TEXT_MUTED));
+                                egui::ComboBox::from_id_salt("mouse_img_combo")
+                                    .selected_text(&self.mouse_image)
+                                    .width(240.0)
+                                    .show_ui(ui, |ui| {
+                                        for img in &self.available_mouse_images {
+                                            ui.selectable_value(&mut self.mouse_image, img.clone(), img);
+                                        }
+                                    });
+                                ui.end_row();
+
+                                ui.label(RichText::new("Interception Driver:").color(TEXT_MUTED));
+                                ui.horizontal(|ui| {
+                                    ui.checkbox(&mut self.use_interception, "Use Kernel Mode");
+                                    let status = if interception_available {
+                                        RichText::new("Available").color(STATUS_ACTIVE).small()
+                                    } else {
+                                        RichText::new("Unavailable (SendInput fallback)")
+                                            .color(ACCENT_AMBER)
+                                            .small()
+                                    };
+                                    ui.label(status);
+                                });
+                                ui.end_row();
+
+                                ui.label(RichText::new("Windows Startup:").color(TEXT_MUTED));
+                                ui.checkbox(&mut self.run_at_startup, "Launch automatically at login");
+                                ui.end_row();
+                            });
+
+                        ui.add_space(12.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("LAYOUT & DIAGNOSTIC TOOLS")
+                                .monospace()
+                                .size(9.5)
+                                .strong()
+                                .color(ACCENT_CYAN),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Calibrate Mouse Pins").color(ACCENT_AMBER),
+                                    )
+                                    .fill(with_alpha(ACCENT_AMBER, 24))
+                                    .stroke(Stroke::new(1.0_f32, with_alpha(ACCENT_AMBER, 120))),
+                                )
+                                .clicked()
+                            {
+                                action = SettingsAction::StartCalibration;
+                                close_inside = true;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Onboard Memory Key Injector")
+                                            .color(ACCENT_CYAN),
+                                    )
+                                    .fill(with_alpha(ACCENT_CYAN, 24))
+                                    .stroke(Stroke::new(1.0_f32, with_alpha(ACCENT_CYAN, 120))),
+                                )
+                                .clicked()
+                            {
+                                action = SettingsAction::OpenVirtualKeyInjector;
+                                close_inside = true;
+                            }
+                            if ui.button("Emergency Unstick Keys").clicked() {
+                                events.push(EngineEvent::EmergencyUnstick);
+                            }
+                        });
+                    }
+                    SettingsTab::InputHud => {
+                        egui::Grid::new("settings_input_grid")
+                            .num_columns(2)
+                            .spacing([14.0, 10.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Snap Tap (A/D SOCD):").color(TEXT_MUTED));
+                                ui.checkbox(&mut self.snap_tap_enabled, "Enabled");
+                                ui.end_row();
+
+                                ui.label(RichText::new("Snap Tap Mode:").color(TEXT_MUTED));
+                                ui.horizontal(|ui| {
+                                    ui.radio_value(&mut self.snap_tap_mode, SnapTapMode::Games, "Game Profiles");
+                                    ui.radio_value(&mut self.snap_tap_mode, SnapTapMode::All, "Always On");
+                                });
+                                ui.end_row();
+
+                                ui.label(RichText::new("Snap Tap Dwell:").color(TEXT_MUTED));
+                                ui.add(
+                                    egui::DragValue::new(&mut self.snap_tap_dwell_ms)
+                                        .range(0..=500)
+                                        .suffix(" ms"),
+                                );
+                                ui.end_row();
+
+                                ui.label(RichText::new("Focus on Hover:").color(TEXT_MUTED));
+                                ui.horizontal(|ui| {
+                                    ui.radio_value(&mut self.focus_mode, FocusOnHoverMode::Off, "Off");
+                                    ui.radio_value(&mut self.focus_mode, FocusOnHoverMode::Profile, "Per Profile");
+                                    ui.radio_value(&mut self.focus_mode, FocusOnHoverMode::All, "All");
+                                });
+                                ui.end_row();
+
+                                ui.label(RichText::new("Focus Hover Delay:").color(TEXT_MUTED));
+                                ui.add(
+                                    egui::DragValue::new(&mut self.focus_delay_ms)
+                                        .range(0..=1000)
+                                        .suffix(" ms"),
+                                );
+                                ui.end_row();
+
+                                ui.label(RichText::new("OSD Notifications:").color(TEXT_MUTED));
+                                ui.horizontal(|ui| {
+                                    ui.radio_value(&mut self.notification_mode, NotificationMode::Text, "Text");
+                                    ui.radio_value(&mut self.notification_mode, NotificationMode::Icon, "Icon");
+                                    ui.radio_value(&mut self.notification_mode, NotificationMode::Disabled, "Off");
+                                });
+                                ui.end_row();
+
+                                ui.label(RichText::new("Studio Test Mode:").color(TEXT_MUTED));
+                                ui.checkbox(&mut self.mute_when_focused, "Mute mappings while Studio is focused");
+                                ui.end_row();
+                            });
+                    }
+                    SettingsTab::Shortcuts => {
+                        ui.label(
+                            RichText::new("AHK format (^ = Ctrl, ! = Alt, + = Shift, # = Win). Minimum 3 keys per shortcut.")
+                                .small()
+                                .color(TEXT_MUTED),
+                        );
+                        ui.add_space(4.0);
+                        egui::Grid::new("settings_shortcuts_grid")
+                            .num_columns(3)
+                            .spacing([10.0, 8.0])
+                            .show(ui, |ui| {
+                                let rows: [(&str, &mut String); 5] = [
+                                    ("Quick Remap:", &mut self.shortcuts.quick_remap),
+                                    ("Create Profile:", &mut self.shortcuts.create_profile),
+                                    ("Toggle Studio:", &mut self.shortcuts.toggle_studio),
+                                    ("Master Killswitch:", &mut self.shortcuts.master_killswitch),
+                                    ("Quick Remap B-Shift:", &mut self.shortcuts.quick_remap_bshift),
+                                ];
+                                for (lbl, val) in rows {
+                                    ui.label(RichText::new(lbl).color(TEXT_MUTED));
+                                    ui.add(
+                                        egui::TextEdit::singleline(val)
+                                            .font(egui::TextStyle::Monospace)
+                                            .desired_width(120.0),
+                                    );
+                                    ui.label(
+                                        RichText::new(GlobalShortcutsConfig::format_display(val))
+                                            .monospace()
+                                            .small()
+                                            .color(ACCENT_CYAN),
+                                    );
+                                    ui.end_row();
+                                }
+                            });
+                        if let Some(ref err) = self.shortcut_error {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(err).color(STATUS_DANGER).small());
+                        }
+                    }
+                }
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        close_inside = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let save = egui::Button::new(
+                            RichText::new("Save Settings").color(Color32::WHITE).strong(),
+                        )
+                        .fill(ACCENT_BLUE)
+                        .stroke(Stroke::new(1.0_f32, ACCENT_CYAN));
+                        if ui.add(save).clicked() {
+                            let vals = [
+                                self.shortcuts.quick_remap.trim(),
+                                self.shortcuts.create_profile.trim(),
+                                self.shortcuts.toggle_studio.trim(),
+                                self.shortcuts.master_killswitch.trim(),
+                                self.shortcuts.quick_remap_bshift.trim(),
+                            ];
+                            let valid_count = vals
+                                .iter()
+                                .all(|v| GlobalShortcutsConfig::count_keys(v) >= 3);
+                            let mut seen = std::collections::HashSet::new();
+                            let unique = vals.iter().all(|v| seen.insert(v.to_ascii_lowercase()));
+
+                            if !valid_count || !unique {
+                                self.shortcut_error = Some(
+                                    "Each shortcut must have >= 3 keys and be unique.".to_string(),
+                                );
+                                self.tab = SettingsTab::Shortcuts;
+                                return;
+                            }
+
+                            events.push(EngineEvent::UpdateGeneralSettings {
+                                game_key_delay_ms: self.game_key_delay_ms,
+                                use_interception: self.use_interception,
+                                focus_mode: self.focus_mode,
+                                focus_delay_ms: self.focus_delay_ms,
+                                mouse_image: self.mouse_image.clone(),
+                            });
+                            events.push(EngineEvent::UpdateAppSettings {
+                                notification_mode: self.notification_mode,
+                                mute_when_focused: self.mute_when_focused,
+                                snap_tap_enabled: self.snap_tap_enabled,
+                                snap_tap_mode: self.snap_tap_mode,
+                                snap_tap_dwell_ms: self.snap_tap_dwell_ms,
+                            });
+                            events.push(EngineEvent::UpdateShortcuts(self.shortcuts.clone()));
+                            if self.run_at_startup != is_startup_enabled() {
+                                events.push(EngineEvent::ToggleRunAtStartup);
+                            }
+                            close_inside = true;
+                        }
+                    });
+                });
+            });
+
+        (keep_open && !close_inside, events, action)
+    }
+}
+
+pub struct BackupModal {
+    export_path: String,
+    import_path: String,
+    discovered_backups: Vec<PathBuf>,
+    status_msg: Option<(String, Color32)>,
+}
+
+impl BackupModal {
+    pub fn open_from(asset_root: Option<&Path>) -> Self {
+        let base_dir = asset_root
+            .map(|r| r.join("backups"))
+            .unwrap_or_else(|| PathBuf::from("backups"));
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let export_path = base_dir
+            .join(format!("settings_backup_{ts}.ini"))
+            .to_string_lossy()
+            .into_owned();
+
+        let mut discovered_backups = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&base_dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.extension()
+                    .and_then(|x| x.to_str())
+                    .map(|x| x.eq_ignore_ascii_case("ini"))
+                    .unwrap_or(false)
+                {
+                    discovered_backups.push(p);
+                }
+            }
+        }
+        discovered_backups.sort();
+        discovered_backups.reverse();
+
+        let import_path = discovered_backups
+            .first()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        Self {
+            export_path,
+            import_path,
+            discovered_backups,
+            status_msg: None,
+        }
+    }
+
+    pub fn render(&mut self, ctx: &egui::Context) -> (bool, Option<EngineEvent>) {
+        let mut keep_open = true;
+        let mut close_inside = false;
+        let mut event = None;
+
+        egui::Window::new("Backup / Sync")
+            .open(&mut keep_open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(540.0)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                // Export Card
+                egui::Frame::NONE
+                    .fill(BG_CARD)
+                    .stroke(Stroke::new(1.0_f32, with_alpha(ACCENT_CYAN, 95)))
+                    .corner_radius(CornerRadius::same(9))
+                    .inner_margin(egui::Margin::same(14))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new("EXPORT BACKUP")
+                                .monospace()
+                                .size(10.0)
+                                .strong()
+                                .color(ACCENT_CYAN),
+                        );
+                        ui.label(
+                            RichText::new("Save all profiles, mouse layouts, macros, and settings to a backup .ini file.")
+                                .small()
+                                .color(TEXT_MUTED),
+                        );
+                        ui.add_space(6.0);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.export_path)
+                                .font(egui::TextStyle::Monospace)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.add_space(6.0);
+                        let exp_btn = egui::Button::new(
+                            RichText::new("Export Full Backup (.ini)")
+                                .color(Color32::WHITE)
+                                .strong(),
+                        )
+                        .fill(ACCENT_BLUE)
+                        .stroke(Stroke::new(1.0_f32, ACCENT_CYAN));
+                        if ui.add(exp_btn).clicked() && !self.export_path.trim().is_empty() {
+                            let p = PathBuf::from(self.export_path.trim());
+                            event = Some(EngineEvent::ExportConfigBackup(p.clone()));
+                            if !self.discovered_backups.contains(&p) {
+                                self.discovered_backups.insert(0, p.clone());
+                            }
+                            self.import_path = self.export_path.clone();
+                            self.status_msg = Some(("Export queued.".to_string(), STATUS_MINT));
+                        }
+                    });
+
+                ui.add_space(10.0);
+
+                // Import / Restore Card
+                egui::Frame::NONE
+                    .fill(BG_CARD)
+                    .stroke(Stroke::new(1.0_f32, with_alpha(ACCENT_AMBER, 95)))
+                    .corner_radius(CornerRadius::same(9))
+                    .inner_margin(egui::Margin::same(14))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new("RESTORE BACKUP")
+                                .monospace()
+                                .size(10.0)
+                                .strong()
+                                .color(ACCENT_AMBER),
+                        );
+                        ui.label(
+                            RichText::new("Choose a backup .ini file to validate and restore into active settings.ini.")
+                                .small()
+                                .color(TEXT_MUTED),
+                        );
+                        ui.add_space(6.0);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.import_path)
+                                .font(egui::TextStyle::Monospace)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("Path to settings_backup_*.ini"),
+                        );
+
+                        if !self.discovered_backups.is_empty() {
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new("Available backups:")
+                                    .small()
+                                    .color(TEXT_SECONDARY),
+                            );
+                            egui::ScrollArea::vertical()
+                                .id_salt("backup_list_scroll")
+                                .max_height(110.0)
+                                .show(ui, |ui| {
+                                    for p in &self.discovered_backups {
+                                        let fname = p
+                                            .file_name()
+                                            .and_then(|n| n.to_str())
+                                            .unwrap_or("backup.ini");
+                                        let p_str = p.to_string_lossy();
+                                        let sel = self.import_path == p_str.as_ref();
+                                        if ui
+                                            .selectable_label(sel, RichText::new(fname).monospace().small())
+                                            .clicked()
+                                        {
+                                            self.import_path = p_str.into_owned();
+                                        }
+                                    }
+                                });
+                        }
+
+                        ui.add_space(6.0);
+                        let res_btn = egui::Button::new(
+                            RichText::new("Restore Backup").color(ACCENT_AMBER).strong(),
+                        )
+                        .fill(with_alpha(ACCENT_AMBER, 28))
+                        .stroke(Stroke::new(1.0_f32, ACCENT_AMBER));
+                        if ui.add(res_btn).clicked() && !self.import_path.trim().is_empty() {
+                            let p = PathBuf::from(self.import_path.trim());
+                            event = Some(EngineEvent::ImportConfigBackup(p));
+                            self.status_msg = Some(("Restore queued.".to_string(), ACCENT_AMBER));
+                        }
+                    });
+
+                if let Some((ref msg, col)) = self.status_msg {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(msg).small().color(col));
+                }
+
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Close").clicked() {
+                        close_inside = true;
+                    }
+                });
+            });
+
+        (keep_open && !close_inside, event)
+    }
+}
+
+pub struct VirtualKeyInjectorModal {
+    countdown_key: Option<String>,
+    countdown_ends_at: Option<Instant>,
+}
+
+impl VirtualKeyInjectorModal {
+    pub fn open() -> Self {
+        Self {
+            countdown_key: None,
+            countdown_ends_at: None,
+        }
+    }
+
+    pub fn render(
+        &mut self,
+        ctx: &egui::Context,
+        config: &AppConfig,
+    ) -> (bool, Option<EngineEvent>) {
+        let mut keep_open = true;
+        let mut close_inside = false;
+        let mut event = None;
+
+        // Clear expired countdown
+        let remaining_secs = self.countdown_ends_at.and_then(|end| {
+            let now = Instant::now();
+            if now < end {
+                Some((end.duration_since(now).as_secs_f32()).ceil() as u64)
+            } else {
+                None
+            }
+        });
+        if remaining_secs.is_none() && self.countdown_key.is_some() {
+            self.countdown_key = None;
+            self.countdown_ends_at = None;
+        } else if remaining_secs.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+
+        let modal_w = 720.0_f32;
+        egui::Window::new("ONBOARD MEMORY SETUP & VIRTUAL KEY INJECTOR")
+            .open(&mut keep_open)
+            .collapsible(false)
+            .resizable(false)
+            .fixed_size(Vec2::new(modal_w, 480.0))
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                let inner_w = modal_w - 32.0;
+                ui.set_width(inner_w);
+                ui.set_max_width(inner_w);
+
+                ui.label(
+                    RichText::new("Inject virtual F13-F24 keys into mouse hardware memory software")
+                        .small()
+                        .color(TEXT_MUTED),
+                );
+                ui.add_space(8.0);
+
+                // Cyan-bordered 5-step instruction box
+                egui::Frame::NONE
+                    .fill(with_alpha(ACCENT_CYAN, 14))
+                    .stroke(Stroke::new(1.0_f32, with_alpha(ACCENT_CYAN, 95)))
+                    .corner_radius(CornerRadius::same(9))
+                    .inner_margin(egui::Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width(inner_w - 24.0);
+                        ui.label(
+                            RichText::new("HOW TO CONFIGURE IN ONBOARD MEMORY MANAGER:")
+                                .monospace()
+                                .size(10.0)
+                                .strong()
+                                .color(ACCENT_CYAN),
+                        );
+                        ui.add_space(4.0);
+                        for line in [
+                            "1. Open your mouse's Onboard Memory utility (e.g. OMM.exe, Synapse, etc.).",
+                            "2. Click the mouse button you want to configure and select Keystroke -> Record.",
+                            "3. Click the matching \"Inject Key\" button below — a 3-second countdown will start.",
+                            "4. Switch focus back to the record field during the countdown. The key is auto-typed!",
+                            "5. Save to mouse onboard memory and close the configuration tool.",
+                        ] {
+                            ui.label(RichText::new(line).small().color(TEXT_PRIMARY));
+                        }
+                    });
+
+                ui.add_space(8.0);
+
+                // Live status banner
+                let (banner_col, banner_txt) = if let (Some(k), Some(rem)) =
+                    (&self.countdown_key, remaining_secs)
+                {
+                    (
+                        ACCENT_AMBER,
+                        format!("Injecting {k} in {rem}s... Switch focus to OMM now!"),
+                    )
+                } else {
+                    (
+                        TEXT_SECONDARY,
+                        "Ready. Click any button below to start 3-second countdown.".to_string(),
+                    )
+                };
+                egui::Frame::NONE
+                    .fill(BG_INPUT)
+                    .stroke(Stroke::new(
+                        1.0_f32,
+                        if remaining_secs.is_some() { ACCENT_AMBER } else { BORDER_SUBTLE },
+                    ))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(12, 9))
+                    .show(ui, |ui| {
+                        ui.set_width(inner_w - 24.0);
+                        ui.label(RichText::new(banner_txt).strong().small().color(banner_col));
+                    });
+
+                ui.add_space(10.0);
+
+                // Fixed 3-column card rows (no egui::Grid feedback loop!)
+                let buttons: Vec<_> = config
+                    .button_layouts
+                    .iter()
+                    .filter(|b| {
+                        !b.hw_key.is_empty()
+                            && !matches!(
+                                b.hw_key.to_ascii_lowercase().as_str(),
+                                "lbutton" | "rbutton" | "leftclick" | "rightclick"
+                            )
+                    })
+                    .collect();
+
+                let gap = 10.0_f32;
+                let card_w = (inner_w - gap * 2.0) / 3.0;
+                for row in buttons.chunks(3) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for b in row {
+                            let badge_col = if b.hw_key.starts_with('F') {
+                                ACCENT_CYAN
+                            } else {
+                                STATUS_MINT
+                            };
+                            let (card_r, _) =
+                                ui.allocate_exact_size(Vec2::new(card_w, 68.0), egui::Sense::hover());
+                            let p = ui.painter();
+                            p.rect_filled(card_r, CornerRadius::same(8), BG_CARD);
+                            p.rect_stroke(
+                                card_r,
+                                CornerRadius::same(8),
+                                Stroke::new(1.0_f32, BORDER_BRIGHT),
+                                egui::StrokeKind::Inside,
+                            );
+
+                            // Top row: Button Name (left) + HW Key pill (right)
+                            let bg = p.layout_no_wrap(
+                                b.hw_key.clone(),
+                                egui::FontId::monospace(9.0),
+                                badge_col,
+                            );
+                            let pill_w = bg.size().x + 10.0;
+                            let pill_r = egui::Rect::from_min_size(
+                                egui::Pos2::new(card_r.right() - pill_w - 10.0, card_r.top() + 9.0),
+                                Vec2::new(pill_w, 16.0),
+                            );
+                            p.rect_filled(pill_r, CornerRadius::same(4), with_alpha(badge_col, 26));
+                            p.rect_stroke(
+                                pill_r,
+                                CornerRadius::same(4),
+                                Stroke::new(1.0_f32, with_alpha(badge_col, 110)),
+                                egui::StrokeKind::Inside,
+                            );
+                            p.galley(
+                                egui::Pos2::new(pill_r.left() + 5.0, pill_r.center().y - bg.size().y * 0.5),
+                                bg,
+                                badge_col,
+                            );
+
+                            let max_name = ((pill_r.left() - card_r.left() - 16.0) / 6.3).max(6.0) as usize;
+                            let short_name: String = if b.name.chars().count() > max_name {
+                                let mut s: String = b.name.chars().take(max_name.saturating_sub(1)).collect();
+                                s.push('…');
+                                s
+                            } else {
+                                b.name.clone()
+                            };
+                            p.text(
+                                egui::Pos2::new(card_r.left() + 10.0, pill_r.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                short_name,
+                                egui::FontId::proportional(10.5),
+                                TEXT_PRIMARY,
+                            );
+
+                            // Bottom row: Inject button inside card rect
+                            let btn_r = egui::Rect::from_min_max(
+                                egui::Pos2::new(card_r.left() + 10.0, card_r.bottom() - 34.0),
+                                egui::Pos2::new(card_r.right() - 10.0, card_r.bottom() - 9.0),
+                            );
+                            let btn_resp = ui.put(
+                                btn_r,
+                                egui::Button::new(
+                                    RichText::new(format!("Inject {} (3s)", b.hw_key))
+                                        .size(10.0)
+                                        .strong()
+                                        .color(ACCENT_CYAN),
+                                )
+                                .fill(with_alpha(ACCENT_CYAN, 26))
+                                .stroke(Stroke::new(1.0_f32, with_alpha(ACCENT_CYAN, 115))),
+                            );
+                            if btn_resp.clicked() {
+                                self.countdown_key = Some(b.hw_key.clone());
+                                self.countdown_ends_at =
+                                    Some(Instant::now() + std::time::Duration::from_secs(3));
+                                event = Some(EngineEvent::InjectVirtualKeyDelayed {
+                                    hw_key: b.hw_key.clone(),
+                                    delay_secs: 3,
+                                });
+                            }
+                        }
+                    });
+                    ui.add_space(gap);
+                }
+
+                ui.add_space(4.0);
+                ui.separator();
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.allocate_ui(Vec2::new(inner_w - 86.0, 28.0), |ui| {
+                        ui.label(
+                            RichText::new(
+                                "Physical keyboards lack F13-F24 keys. This assistant injects them virtually to eliminate conflicts.",
+                            )
+                            .size(9.5)
+                            .color(TEXT_MUTED),
+                        );
+                    });
+                    if ui
+                        .add(egui::Button::new("Done").min_size(Vec2::new(72.0, 28.0)))
+                        .clicked()
+                    {
+                        close_inside = true;
+                    }
+                });
+            });
+
+        (keep_open && !close_inside, event)
+    }
+}
+
+pub fn render_activity_log(
+    ctx: &egui::Context,
+    open: &mut bool,
+    filter: &mut String,
+    entries: &VecDeque<ActivityEntry>,
+) -> bool {
+    let mut clear_requested = false;
+    egui::Window::new("Live Activity Log")
+        .open(open)
+        .collapsible(true)
+        .resizable(true)
+        .default_size([640.0, 380.0])
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Filter:").color(TEXT_MUTED));
+                ui.add(egui::TextEdit::singleline(filter).desired_width(220.0));
+                if ui.button("Clear").clicked() {
+                    clear_requested = true;
+                }
+                ui.label(
+                    RichText::new(format!("{} events", entries.len()))
+                        .small()
+                        .color(TEXT_MUTED),
+                );
+            });
+            ui.separator();
+
+            let f_lc = filter.trim().to_ascii_lowercase();
+            egui::ScrollArea::vertical()
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for entry in entries {
+                        if !f_lc.is_empty()
+                            && !entry.category.to_ascii_lowercase().contains(&f_lc)
+                            && !entry.title.to_ascii_lowercase().contains(&f_lc)
+                            && !entry.detail.to_ascii_lowercase().contains(&f_lc)
+                        {
+                            continue;
+                        }
+                        let cat_col = match entry.category.as_str() {
+                            "BUTTON" => ACCENT_CYAN,
+                            "SHIFT" => ACCENT_AMBER,
+                            "MACRO" => ACCENT_VIOLET,
+                            "PROFILE" => STATUS_MINT,
+                            _ => TEXT_MUTED,
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&entry.timestamp)
+                                    .monospace()
+                                    .small()
+                                    .color(TEXT_MUTED),
+                            );
+                            ui.label(
+                                RichText::new(format!("[{:^7}]", entry.category))
+                                    .monospace()
+                                    .small()
+                                    .color(cat_col)
+                                    .background_color(with_alpha(cat_col, 25)),
+                            );
+                            ui.label(
+                                RichText::new(&entry.title)
+                                    .monospace()
+                                    .small()
+                                    .color(TEXT_PRIMARY),
+                            );
+                            if !entry.detail.is_empty() {
+                                ui.label(
+                                    RichText::new(&entry.detail)
+                                        .monospace()
+                                        .small()
+                                        .color(TEXT_MUTED),
+                                );
+                            }
+                        });
+                    }
+                });
+        });
+    clear_requested
+}
