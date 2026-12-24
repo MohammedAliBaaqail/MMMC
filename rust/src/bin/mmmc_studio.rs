@@ -52,6 +52,7 @@ struct StudioCallbacks {
     osd: OsdHandle,
     tx: Sender<EngineEvent>,
     pending_toggle_visible: Arc<AtomicBool>,
+    studio_visible: Arc<AtomicBool>,
     egui_ctx: Arc<RwLock<Option<egui::Context>>>,
 }
 
@@ -61,8 +62,10 @@ impl EngineCallbacks for StudioCallbacks {
     }
 
     fn on_state_changed(&self) {
-        if let Some(ref ctx) = *self.egui_ctx.read() {
-            ctx.request_repaint();
+        if self.studio_visible.load(Ordering::Acquire) {
+            if let Some(ref ctx) = *self.egui_ctx.read() {
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -244,6 +247,7 @@ fn main() {
     let pending_show = Arc::new(AtomicBool::new(false));
     let pending_toggle_visible = Arc::new(AtomicBool::new(false));
     let pending_exit = Arc::new(AtomicBool::new(false));
+    let studio_visible = Arc::new(AtomicBool::new(!minimized));
     let egui_ctx_holder: Arc<RwLock<Option<egui::Context>>> = Arc::new(RwLock::new(None));
 
     let injector = Arc::new(HybridInjector::new(config.general.use_interception_driver));
@@ -327,6 +331,7 @@ fn main() {
         osd: osd_handle.clone(),
         tx: tx.clone(),
         pending_toggle_visible: pending_toggle_visible.clone(),
+        studio_visible: studio_visible.clone(),
         egui_ctx: egui_ctx_holder.clone(),
     });
 
@@ -349,6 +354,7 @@ fn main() {
     let ui_state_eng = ui_state.clone();
     let osd_slot_eng = osd_handle_slot.clone();
     let injector_eng = injector.clone();
+    let studio_visible_eng = studio_visible.clone();
     let egui_ctx_eng = egui_ctx_holder.clone();
 
     let engine_join = thread::Builder::new()
@@ -400,8 +406,10 @@ fn main() {
                             &osd_slot_eng,
                             &injector_eng,
                         );
-                        if let Some(ref ctx) = *egui_ctx_eng.read() {
-                            ctx.request_repaint();
+                        if studio_visible_eng.load(Ordering::Acquire) {
+                            if let Some(ref ctx) = *egui_ctx_eng.read() {
+                                ctx.request_repaint();
+                            }
                         }
                         if !keep_running {
                             break;
@@ -452,6 +460,7 @@ fn main() {
         pending_show,
         pending_toggle_visible,
         pending_exit,
+        studio_visible,
         egui_ctx: egui_ctx_holder,
     };
 

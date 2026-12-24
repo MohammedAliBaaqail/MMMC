@@ -43,6 +43,7 @@ pub struct StudioSharedHandles {
     pub pending_show: Arc<AtomicBool>,
     pub pending_toggle_visible: Arc<AtomicBool>,
     pub pending_exit: Arc<AtomicBool>,
+    pub studio_visible: Arc<AtomicBool>,
     pub egui_ctx: Arc<RwLock<Option<egui::Context>>>,
 }
 
@@ -205,6 +206,7 @@ impl StudioApp {
         sidebar_open_sections.insert("Text Blocks".to_string(), true);
         sidebar_open_sections.insert("Mouse Clicks & Actions".to_string(), true);
 
+        let initial_visible = shared.studio_visible.load(Ordering::Acquire);
         Self {
             shared,
             cached_revision: rev,
@@ -233,7 +235,7 @@ impl StudioApp {
             show_activity_log: false,
             activity_filter: String::new(),
             always_on_top: false,
-            window_visible: true,
+            window_visible: initial_visible,
             last_focused: false,
             last_recording_sent: false,
             force_quit: false,
@@ -1313,13 +1315,19 @@ impl eframe::App for StudioApp {
         }
         if self.shared.pending_show.swap(false, Ordering::AcqRel) {
             self.window_visible = true;
+            self.shared.studio_visible.store(true, Ordering::Release);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         if self.shared.pending_toggle_visible.swap(false, Ordering::AcqRel) {
             self.window_visible = !self.window_visible;
+            self.shared
+                .studio_visible
+                .store(self.window_visible, Ordering::Release);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(self.window_visible));
             if self.window_visible {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
         }
@@ -1328,9 +1336,30 @@ impl eframe::App for StudioApp {
         if ctx.input(|i| i.viewport().close_requested()) && !self.force_quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.window_visible = false;
+            self.shared.studio_visible.store(false, Ordering::Release);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.last_focused = false;
             self.send(EngineEvent::SetStudioFocused(false));
+            self.last_recording_sent = false;
             self.send(EngineEvent::SetStudioRecording(false));
+            return;
+        }
+
+        // Pause all UI layout/rendering and stop repaint scheduling while minimized or hidden
+        let is_minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+        let is_visible_now = self.window_visible && !is_minimized;
+        self.shared
+            .studio_visible
+            .store(is_visible_now, Ordering::Release);
+        if !is_visible_now {
+            if self.last_focused {
+                self.last_focused = false;
+                self.send(EngineEvent::SetStudioFocused(false));
+            }
+            if self.last_recording_sent {
+                self.last_recording_sent = false;
+                self.send(EngineEvent::SetStudioRecording(false));
+            }
             return;
         }
 
