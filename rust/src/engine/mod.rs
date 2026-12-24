@@ -113,6 +113,7 @@ pub enum EngineEvent {
     UpdateAppSettings {
         notification_mode: NotificationMode,
         mute_when_focused: bool,
+        pause_gpu_when_unfocused: bool,
         snap_tap_enabled: bool,
         snap_tap_mode: SnapTapMode,
         snap_tap_dwell_ms: u64,
@@ -836,12 +837,14 @@ impl ProfileEngine {
             EngineEvent::UpdateAppSettings {
                 notification_mode,
                 mute_when_focused,
+                pause_gpu_when_unfocused,
                 snap_tap_enabled,
                 snap_tap_mode,
                 snap_tap_dwell_ms,
             } => {
                 self.config.settings.notification_mode = notification_mode;
                 self.config.settings.mute_when_focused = mute_when_focused;
+                self.config.settings.pause_gpu_when_unfocused = pause_gpu_when_unfocused;
                 self.config.settings.snap_tap_enabled = snap_tap_enabled;
                 self.config.settings.snap_tap_mode = snap_tap_mode;
                 self.config.settings.snap_tap_dwell_ms = snap_tap_dwell_ms;

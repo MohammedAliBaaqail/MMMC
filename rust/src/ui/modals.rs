@@ -343,6 +343,7 @@ pub struct SettingsModal {
 
     notification_mode: NotificationMode,
     mute_when_focused: bool,
+    pause_gpu_when_unfocused: bool,
     snap_tap_enabled: bool,
     snap_tap_mode: SnapTapMode,
     snap_tap_dwell_ms: u64,
@@ -385,6 +386,7 @@ impl SettingsModal {
             mouse_image: config.general.mouse_image.clone(),
             notification_mode: config.settings.notification_mode,
             mute_when_focused: config.settings.mute_when_focused,
+            pause_gpu_when_unfocused: config.settings.pause_gpu_when_unfocused,
             snap_tap_enabled: config.settings.snap_tap_enabled,
             snap_tap_mode: config.settings.snap_tap_mode,
             snap_tap_dwell_ms: config.settings.snap_tap_dwell_ms,
@@ -563,6 +565,10 @@ impl SettingsModal {
                                 ui.label(RichText::new("Studio Test Mode:").color(TEXT_MUTED));
                                 ui.checkbox(&mut self.mute_when_focused, "Mute mappings while Studio is focused");
                                 ui.end_row();
+
+                                ui.label(RichText::new("Unfocused Power Saving:").color(TEXT_MUTED));
+                                ui.checkbox(&mut self.pause_gpu_when_unfocused, "Pause GPU rendering (0%) when not in focus");
+                                ui.end_row();
                             });
                     }
                     SettingsTab::Shortcuts => {
@@ -649,6 +655,7 @@ impl SettingsModal {
                             events.push(EngineEvent::UpdateAppSettings {
                                 notification_mode: self.notification_mode,
                                 mute_when_focused: self.mute_when_focused,
+                                pause_gpu_when_unfocused: self.pause_gpu_when_unfocused,
                                 snap_tap_enabled: self.snap_tap_enabled,
                                 snap_tap_mode: self.snap_tap_mode,
                                 snap_tap_dwell_ms: self.snap_tap_dwell_ms,

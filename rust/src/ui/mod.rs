@@ -516,6 +516,10 @@ impl StudioApp {
                                                     .cached_config
                                                     .settings
                                                     .mute_when_focused,
+                                                pause_gpu_when_unfocused: self
+                                                    .cached_config
+                                                    .settings
+                                                    .pause_gpu_when_unfocused,
                                                 snap_tap_enabled: self
                                                     .cached_config
                                                     .settings
@@ -578,6 +582,10 @@ impl StudioApp {
                                                     .settings
                                                     .notification_mode,
                                                 mute_when_focused: !mute_on,
+                                                pause_gpu_when_unfocused: self
+                                                    .cached_config
+                                                    .settings
+                                                    .pause_gpu_when_unfocused,
                                                 snap_tap_enabled: self
                                                     .cached_config
                                                     .settings
@@ -1440,6 +1448,12 @@ impl eframe::App for StudioApp {
             self.send(EngineEvent::SetStudioRecording(now_recording));
         }
 
+        let pause_unfocused = self.cached_config.settings.pause_gpu_when_unfocused;
+        let should_repaint = is_visible_now && (focused || !pause_unfocused || now_recording);
+        self.shared
+            .studio_visible
+            .store(should_repaint, Ordering::Release);
+
         // ── FULL-WINDOW BUTTON STUDIO TAKEOVER (matches Screenshot 4) ──
         if let Some(mut editor) = self.action_editor.take() {
             match editor.render_full_window(ctx) {
@@ -1472,7 +1486,9 @@ impl eframe::App for StudioApp {
                     self.push_local_toast("Saved & Applied", format!("{disp} -> {lbl}"));
                 }
             }
-            ctx.request_repaint_after(Duration::from_millis(if now_recording { 16 } else { 50 }));
+            if should_repaint {
+                ctx.request_repaint_after(Duration::from_millis(if now_recording { 16 } else { 50 }));
+            }
             return;
         }
 
@@ -1942,9 +1958,11 @@ impl eframe::App for StudioApp {
             || button_flash_at
                 .values()
                 .any(|t| t.elapsed() < Duration::from_millis(90));
-        ctx.request_repaint_after(Duration::from_millis(
-            if now_recording || is_drag || has_live_press { 16 } else { 50 },
-        ));
+        if should_repaint {
+            ctx.request_repaint_after(Duration::from_millis(
+                if now_recording || is_drag || has_live_press { 16 } else { 50 },
+            ));
+        }
     }
 }
 

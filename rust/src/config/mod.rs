@@ -379,6 +379,7 @@ pub fn default_button_layouts() -> Vec<ButtonLayoutDef> {
 pub struct SettingsConfig {
     pub notification_mode: NotificationMode,
     pub mute_when_focused: bool,
+    pub pause_gpu_when_unfocused: bool,
     pub snap_tap_enabled: bool,
     pub snap_tap_mode: SnapTapMode,
     pub snap_tap_dwell_ms: u64,
@@ -389,6 +390,7 @@ impl Default for SettingsConfig {
         Self {
             notification_mode: NotificationMode::Text,
             mute_when_focused: true,
+            pause_gpu_when_unfocused: true,
             snap_tap_enabled: false,
             snap_tap_mode: SnapTapMode::Games,
             snap_tap_dwell_ms: 100,
@@ -807,6 +809,10 @@ impl AppConfig {
             ),
             mute_when_focused: ini
                 .get("Settings", "MuteWhenFocused")
+                .map(parse_bool)
+                .unwrap_or(true),
+            pause_gpu_when_unfocused: ini
+                .get("Settings", "PauseGpuWhenUnfocused")
                 .map(parse_bool)
                 .unwrap_or(true),
             snap_tap_enabled: ini
@@ -1661,6 +1667,15 @@ impl AppConfig {
             "Settings",
             "MuteWhenFocused",
             if self.settings.mute_when_focused {
+                "1"
+            } else {
+                "0"
+            },
+        );
+        self.ini.set(
+            "Settings",
+            "PauseGpuWhenUnfocused",
+            if self.settings.pause_gpu_when_unfocused {
                 "1"
             } else {
                 "0"
