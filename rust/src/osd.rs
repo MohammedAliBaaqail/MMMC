@@ -285,16 +285,19 @@ unsafe extern "system" fn osd_wnd_proc(
                 hwnd,
                 windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
             ) as *mut OsdUserState;
-            let (duration_ms, mode_code) = if !ptr.is_null() {
+            let (duration_ms, mode_code, is_profile_toast) = if !ptr.is_null() {
+                let lock = (*ptr).pending.lock();
                 (
-                    (*ptr).pending.lock().duration_ms,
+                    lock.duration_ms,
                     (*ptr).mode.load(Ordering::Relaxed),
+                    lock.title.starts_with("Profile: "),
                 )
             } else {
-                (2000, 0)
+                (2000, 0, false)
             };
 
-            let (w, h) = if mode_code == 1 {
+            let use_icon_only = mode_code == 1 && is_profile_toast;
+            let (w, h) = if use_icon_only {
                 (OSD_ICON_SIZE, OSD_ICON_SIZE)
             } else {
                 (OSD_WIDTH, OSD_HEIGHT)
@@ -363,7 +366,8 @@ unsafe extern "system" fn osd_wnd_proc(
                     (String::new(), String::new(), 0, None)
                 };
 
-                let (w, h) = if mode_code == 1 {
+                let use_icon_only = mode_code == 1 && title.starts_with("Profile: ");
+                let (w, h) = if use_icon_only {
                     (OSD_ICON_SIZE, OSD_ICON_SIZE)
                 } else {
                     (OSD_WIDTH, OSD_HEIGHT)
@@ -396,7 +400,7 @@ unsafe extern "system" fn osd_wnd_proc(
                 let _ = SetBkMode(hdc, TRANSPARENT);
                 let font_name: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
 
-                if mode_code == 1 {
+                if use_icon_only {
                     // Icon-Only Mode: draw real app icon centered!
                     if let Some(ref ico) = icon_opt {
                         let sz = 48;

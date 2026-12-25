@@ -547,6 +547,23 @@ impl ProfileEngine {
                     return true;
                 }
 
+                // Route all 11 native HID++ buttons into Quick Remap when active
+                // (supports holding physical B-Shift mouse button + clicking target button!).
+                if self.quick_remap.is_active() {
+                    let outcome = self.quick_remap.on_mouse_button(
+                        &btn_id,
+                        is_down,
+                        Instant::now(),
+                        &self.config,
+                        &self.current_profile,
+                        self.current_layer(),
+                        self.injector.as_ref(),
+                    );
+                    self.handle_quick_remap_outcome(outcome);
+                    self.callbacks.on_state_changed();
+                    return true;
+                }
+
                 // In Host Mode, never hijack plain unmapped LeftClick/RightClick so Windows clicking stays safe.
                 if matches!(btn_id.as_str(), "LeftClick" | "RightClick") {
                     if btn_id == "LeftClick" && self.rapid_fire_enabled {

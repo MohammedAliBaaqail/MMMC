@@ -305,6 +305,12 @@ impl QuickRemap {
         current_profile: &str,
         injector: &dyn InputInjector,
     ) -> QuickRemapOutcome {
+        if self.mode == QuickRemapMode::WaitButton {
+            if vk == 0x1B && is_down {
+                return self.cancel(injector);
+            }
+            return QuickRemapOutcome::None;
+        }
         if self.mode != QuickRemapMode::WaitKey {
             return QuickRemapOutcome::None;
         }

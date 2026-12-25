@@ -186,6 +186,15 @@ unsafe extern "system" fn keyboard_hook_proc(
     // 3. Hardware Virtual F-Keys (F13..=F24) -> VK 0x7C..=0x87
     if (0x7C..=0x87).contains(&vk) {
         let hw_key = format!("F{}", vk - 0x6F);
+        if qr_mode == QuickRemapMode::WaitButton {
+            if !snap.hidpp_host_mode {
+                let _ = state.tx.send(EngineEvent::QuickRemapMouseButton {
+                    btn: hw_key,
+                    is_down,
+                });
+            }
+            return LRESULT(1);
+        }
         let _ = state.tx.send(EngineEvent::HardwareKey { hw_key, is_down });
         return LRESULT(1);
     }
@@ -276,10 +285,13 @@ unsafe extern "system" fn mouse_hook_proc(
             _ => (None, false),
         };
         if let Some(btn_name) = btn {
-            let _ = state.tx.send(EngineEvent::QuickRemapMouseButton {
-                btn: btn_name.to_string(),
-                is_down,
-            });
+            let is_wheel = matches!(btn_name, "WheelUp" | "WheelDown");
+            if !snap.hidpp_host_mode || is_wheel {
+                let _ = state.tx.send(EngineEvent::QuickRemapMouseButton {
+                    btn: btn_name.to_string(),
+                    is_down,
+                });
+            }
             return LRESULT(1);
         }
         return CallNextHookEx(None, ncode, wparam, lparam);
