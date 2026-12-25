@@ -774,6 +774,11 @@ impl ProfileEngine {
                             log::info!("Created profile '{clean}' for {}", exe_path.display());
                         }
                         self.set_profile(&clean);
+                        self.injector.speak(if created {
+                            "Profile created"
+                        } else {
+                            "Profile exists"
+                        });
                         self.notify_osd(
                             if created {
                                 "Profile Created"
@@ -848,6 +853,7 @@ impl ProfileEngine {
                     if created {
                         self.push_activity("PROFILE", format!("Created profile '{name}'"), target_exe);
                         self.set_profile(&name);
+                        self.injector.speak("Profile created");
                     }
                     self.callbacks.on_state_changed();
                 }
