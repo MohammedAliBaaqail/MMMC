@@ -1,6 +1,6 @@
-# My Mouse My Choice — Advanced Mouse & Macro Manager
+# My Mouse My Choice — Pure-Rust Native Mouse & Macro Studio
 
-A lightweight, zero-bloat universal control center and macro execution suite for multi-button mice, combining onboard hardware memory with **AutoHotkey v2**, a low-level **Interception Kernel Driver**, and a modern **WebView2** interface.
+A fast, zero-bloat **pure-Rust** Windows mouse controller, native **Logitech HID++ 2.0 / 4.2** button engine, onboard memory editor, and macro studio — replacing heavy manufacturer suites (G HUB, Synapse, etc.) with a single lightweight native app (`egui` + Win32 + `hidapi`).
 
 ---
 
@@ -17,111 +17,101 @@ A lightweight, zero-bloat universal control center and macro execution suite for
 
 ---
 
-## ⚡ The Architecture: Why This Setup?
+## ⚡ Key Features
 
-1. **Zero Background Bloat**: Replaces heavy proprietary manufacturer software suites running dozens of background services and telemetry. You configure your mouse's onboard hardware memory **once** with virtual keys (`F13`–`F24`), then close the manufacturer utility forever.
-2. **Universal Compatibility**: Works with any mouse featuring onboard hardware memory or programmable buttons (such as Logitech, Razer, SteelSeries, Corsair, and custom mice).
-3. **Infinite Flexibility**: AHK v2 intercepts the mouse's virtual keys (`F13`–`F24`), enabling:
-   - **B-Shift Secondary Layer**: Holding a designated modifier button unlocks a second layer of actions for every button and the scroll wheel.
-   - **Automatic Per-App Profiles**: Instant profile switching when bound applications receive window focus or mouse hover, complete with customizable On-Screen Display (OSD) notifications.
-   - **Button Studio & Macro Sequencer**: Create single key combinations, text snippet blocks, or multi-step macros supporting **No Repeat**, **Repeat While Holding**, **Toggle**, and **Sequence** (distinct actions On Press, While Holding, and On Release).
-   - **Live Hardware Monitor**: Real-time visual dashboard with dynamic SVG leader lines and hotspots that illuminate when mouse buttons are pressed.
-   - **Hardware Key Injector Assistant**: Built-in countdown injector solves the problem of physical keyboards lacking `F13`–`F24` keys when pairing buttons in onboard memory software.
-   - **Interactive Pointer Calibrator**: Visual editor to reposition button callout lines or upload custom mouse images and layouts.
+### 1. Native Logitech HID++ 4.2 Direct Button Control (Zero G HUB, Zero Zadig)
+- **All 11 physical buttons read natively over HID++** via `0x8110 MOUSE_BUTTON_SPY` + RAM-only `0x8100 ONBOARD_PROFILES` Host Mode — **no `F13`–`F24` onboard memory hacks**, no G HUB, no WinUSB/Zadig driver swaps.
+- **Verified live on Logitech G502 X PLUS (`PID=0xC547`)** over the standard LIGHTSPEED USB Receiver:
+  - Left Click (`M1`), Right Click (`M2`), Wheel Click (`M3`), Back (`G4`), DPI Shift (Sniper), Forward (`G5`), Wheel Tilt Left, Wheel Tilt Right, G9 (Profile Cycle), G8 (DPI Up), G7 (DPI Down).
+- **Safe RAM-only Host Mode:** Automatically switches to **Native Mode (`NATIVE`)** on startup so every button runs your MMMC profiles, B-Shift layers, and macros cleanly (without leaking raw `MButton`/`XButton` clicks), and **always restores Onboard Mode on exit or disconnect**.
+- **Live Hardware Telemetry:** Real-time device status & battery percentage (`0x1004 UNIFIED_BATTERY`) in the header pill, plus instant green button highlights in Studio.
 
----
+### 2. Dedicated Onboard Memory Editor (G HUB / OMM Replacement)
+- Toggle the top hardware pill from **`NATIVE`** to **Onboard Memory** to open a dedicated **Onboard Memory** page directly inside Studio:
+  - Browse onboard **Profiles 1–5** directly from `0x8100` flash memory.
+  - Edit all **5 DPI stages** (`100–25600 DPI`), **Default DPI**, and **DPI Shift stage (`◆`)**.
+  - View and remap **Assignments 1–11** with simple hardware bindings (Mouse Clicks, Tilt Left/Right, Next/Previous/Cycle/Default DPI, DPI Shift, G-Shift, Cycle Profiles, Media Keys, F13–F20, Disabled).
+  - Writes to mouse flash **only** when you click **SAVE TO MOUSE** (with full **CRC-16/CCITT** sector checksum verification).
 
-## 🛡️ Interception Kernel Driver Mode (Hardware-Level Injection)
+### 3. Universal Fallback for Any Other Mouse
+- Non-Logitech mice (Razer, SteelSeries, Corsair, etc.) continue to work seamlessly through low-level Win32 hooks (`WH_KEYBOARD_LL` / `WH_MOUSE_LL`) and the built-in **Onboard Memory Virtual Key Injector** (`F13`–`F24`).
 
-*My Mouse My Choice* features an optional low-level **Interception Kernel Driver** integration (`mouclass.sys` & `kbdclass.sys` filter drivers):
+### 4. Profiles, Hover Auto-Switch & Multi-Monitor OSD
+- **Full-Page Create / Edit App Profile:** Live open-window scanner with real extracted `.exe` icons, multi-executable binding (e.g. `vivaldi.exe, chrome.exe`), and instant `Ctrl+Shift+F2` capture.
+- **Hover Auto-Switch & Focus Follows Mouse:**
+  - Per-profile **Switch on Mouse Hover** and **Focus Window on Hover**.
+  - Global **Force Switch on Mouse Hover (All Profiles)** instant-apply switch in Settings (Per-Monitor V2 DPI aware across mixed-DPI monitors; hovering the taskbar/desktop switches straight to `Desktop`).
+- **Right-Click Profile Context Menu:** Copy Mappings, Paste Mappings (all 3 layers), Edit Profile, Lock/Unlock Profile, and Delete Profile.
+- **Cursor-Monitor OSD Notifications:** Appears on the monitor where your mouse cursor currently is, in **Text Banner**, **Icon Only** (real app PNG icon), or **Off** mode.
 
-* **Pure Hardware-Level Events (`flags = 0`):**
-  Standard Windows user-mode injection APIs (`SendInput`, `mouse_event`) mark synthetic events with `LLMHF_INJECTED (0x01)` and `LLKHF_INJECTED (0x10)`. The Interception driver dispatches inputs directly through the kernel input stack with `flags = 0`, making them indistinguishable from physical hardware switches.
-* **Elevated Windows & UIPI Bypass:**
-  Standard user-mode scripts cannot interact with elevated windows (Task Manager, Registry Editor, UAC dialogs). The kernel driver dispatches at the ring-0 level, operating seamlessly across all windows regardless of integrity level.
-* **Raw Input & Anti-Cheat Compatibility:**
-  Bypasses user-mode hooks and synthetic input blocks in competitive games, raw input handlers, and direct device polling.
-* **Smart Elevation (Zero UAC Prompts by Default):**
-  * When Kernel Driver Mode is turned **OFF**, the app starts quietly as a standard non-elevated user—**no UAC prompt appears on boot**.
-  * When you toggle **Enable Kernel Mode** inside Studio Settings, the app offers an in-app confirmation dialog and elevates cleanly.
-* **Silent Windows Startup:**
-  When both Startup and Kernel Driver modes are active, the app registers a Windows Task Scheduler job (`/rl highest`), enabling silent elevated auto-launch at Windows logon **with zero UAC prompts**.
-
----
-
-## 🖱️ Hardware Button Virtual Key Matrix
-
-| Button Position | Typical Function | Hardware Virtual Key | Default Action (Desktop) | B-Shift Action (Hold Modifier) |
-| :---: | :--- | :---: | :--- | :--- |
-| **Middle Click** | Wheel Click (Mouse 3) | `F13` | Default Middle Click (`{MButton}`) | Close Active Tab (`Ctrl+W`) |
-| **Back Button** | Side Back (Mouse 4) | `F14` | Browser Back (`Alt+Left`) | Reopen Closed Tab (`Ctrl+Shift+T`) |
-| **B-Shift Modifier** | Thumb Paddle / Modifier | `F15` | **Hold:** Secondary Layer Modifier | Secondary Layer Modifier |
-| **Forward Button** | Side Forward (Mouse 5) | `F16` | Browser Forward (`Alt+Right`) | Close Active Tab (`Ctrl+W`) |
-| **Tilt Left** | Wheel Tilt Left | `F17` | Previous Tab (`Ctrl+Shift+Tab`) | Snap Window Left (`Win+Left`) |
-| **Tilt Right** | Wheel Tilt Right | `F18` | Next Tab (`Ctrl+Tab`) | Snap Window Right (`Win+Right`) |
-| **Profile Cycle** | Top Button / Selector | `F19` | Cycle Profiles | Cycle Profiles |
-| **Extra Button 1** | DPI Up / Top Index | `F20` | Volume Up | Maximize Window (`Win+Up`) |
-| **Extra Button 2** | DPI Down / Top Index | `F21` | Volume Down | Minimize Window (`Win+Down`) |
-| **Scroll Wheel Up / Down** | Scroll Wheel | Standard | Normal Scrolling | **Fine Volume Control** (when B-Shift held) |
-| **Custom Buttons** | Additional Grid / Side Keys | `F22`–`F24` | User Defined | User Defined |
+### 5. Button Studio, B-Shift Layers, Macros & Gaming Tools
+- **B-Shift 1 & B-Shift 2 Layers:** Hold any assigned modifier button to unlock 2nd and 3rd layers for every button and scroll wheel (with live layer preview in Studio).
+- **Macro Sequencer:** Single key / combo, Insert Text Block, or visual **Macro Recorder** supporting **No Repeat**, **Repeat While Holding**, **Toggle**, and **Sequence** (On Press / While Holding / On Release).
+- **Quick Remap (`Ctrl+Shift+F1`):** Remap any mouse button live in-game without opening Studio.
+- **Snap Tap (A / D SOCD Cleaner):** Configurable dwell time for Game Profiles or Always On.
+- **Optional Interception Kernel Driver Mode:** Hardware-level injection (`flags = 0`) when `interception.dll` is installed, with automatic fallback to Win32 `SendInput`.
 
 ---
 
-## 🚀 Quick Setup Guide
+## 🖱️ Native G502 X PLUS HID++ Button Map (`0x8110`)
 
-### Step 1: Launch the Studio
-Launch **`MyMouseMyChoice.exe`** (or run `MyMouseMyChoice.ahk`). The modern Studio interface will open.
-
-### Step 2: Open Your Mouse Hardware Memory Utility
-Open your mouse manufacturer's lightweight onboard memory tool (for example, Logitech Onboard Memory Manager `OMM.exe`, Razer Synapse onboard memory profile, or similar software).
-
-### Step 3: Pair Virtual Keys with the Built-in Injector
-1. In the Studio settings, click **"Hardware Memory Setup"** (or use the built-in pairing assistant).
-2. In your mouse software, select a button and choose **Keystroke &rarr; Record**.
-3. In the Studio pairing modal, click the corresponding **"Inject Key"** button — a 3-second countdown will start with audio beeps.
-4. Click into your mouse software's keystroke record field during the countdown. The virtual `F13`–`F24` key will be automatically injected.
-5. Save the profile to your mouse's **Onboard Hardware Slot**.
-6. Close the manufacturer software. You will never need to open it again!
+| Bit | Mask | Button ID | Physical Button |
+| :---: | :---: | :--- | :--- |
+| `0` | `0x0001` | `LeftClick` | Primary Click (`M1`) |
+| `1` | `0x0002` | `RightClick` | Secondary Click (`M2`) |
+| `2` | `0x0004` | `Middle` | Wheel Click (`M3`) |
+| `3` | `0x0008` | `Back` | Side Back (`G4`) |
+| `4` | `0x0010` | `DpiShift` | DPI Shift / Sniper (Thumb) |
+| `5` | `0x0020` | `Forward` | Side Forward (`G5`) |
+| `6` | `0x0040` | `TiltLeft` | Wheel Tilt Left |
+| `7` | `0x0080` | `TiltRight` | Wheel Tilt Right |
+| `8` | `0x0100` | `ProfileCycle` | G9 (Behind Wheel) |
+| `9` | `0x0200` | `G8` | G8 (Top Index / DPI Up) |
+| `10` | `0x0400` | `G7` | G7 (Lower Index / DPI Down) |
 
 ---
 
-## 🎛️ Profiles & Macro Engine
+## 🚀 Quick Start
 
-- **Desktop**: Fast tab switching, window snapping, media volume, and task view.
-- **Productivity & Code**: Code navigation, command palettes, line duplication, document formatting, undo/redo.
-- **Gaming & Turbo**: Rapid-Fire auto-clicker, sniper steady aim, slot switching, and sequence macros.
-- **Media**: Track skip, volume control via scroll wheel, play/pause, scrub forward/rewind.
-- **Auto-Switching**: Binds profiles to one or more executables (e.g. `vivaldi.exe, chrome.exe`). Profiles switch automatically when windows gain focus or cursor hovers over them.
-- **Macro Sequencer**:
-  - **No Repeat**: Executes the action or macro sequence once upon button press.
-  - **Repeat While Holding**: Automatically loops actions at customizable millisecond intervals while held.
-  - **Toggle**: Toggles looping actions ON/OFF with each button click.
-  - **Sequence**: Executes distinct actions **On Press**, **While Holding** (looped), and **On Release**.
+### Using Prebuilt Windows Binaries
+Prebuilt release binaries are included in `rust/bin/`:
+- **`rust/bin/mmmc-studio.exe`** — Full native GUI Studio + background engine + tray + OSD + HID++ daemon.
+- **`rust/bin/mmmc-engine.exe`** — Headless tray-only engine (no GUI window).
+- **`rust/bin/mmmc-hidpp-probe.exe`** — Diagnostic CLI to inspect Logitech HID++ features (`--spy 20` for live buttons, `--onboard` for onboard profile bytes).
+
+1. Run **`rust/bin/mmmc-studio.exe`** (keep `assets/`, `JetBrainsMono-VariableFont_wght.ttf`, and `settings.default.ini` in the repo root next to `rust/`).
+2. If you have a supported Logitech HID++ mouse (e.g. **G502 X PLUS**), the header pill automatically turns cyan with **`G502 X PLUS  XX%  NATIVE`** — all 11 buttons are ready immediately!
+3. Click the header pill anytime to switch into the **Onboard Memory** editor, or right-click it to open the legacy Virtual Key Injector.
 
 ---
 
 ## 📁 Project Structure
 
-- `MyMouseMyChoice.ahk` — Core application script, hardware hotkeys, system tray menu, and IPC dispatcher.
-- `lib/Profiles.ahk` — Dynamic profile engine, macro sequencer, and settings persistence.
-- `lib/InterceptionDriver.ahk` — Low-level kernel filter driver controller and hardware event dispatcher.
-- `lib/StartupManager.ahk` — Silent Windows startup and boot auto-launch controller (supporting Task Scheduler `/rl highest`).
-- `lib/WebViewGuiManager.ahk` — Embedded Microsoft Edge WebView2 GUI manager and bidirectional IPC bridge.
-- `lib/GuiManager.ahk` — Native AHK secondary fallback interface and button studio.
-- `lib/OMMHelper.ahk` — Virtual key injection assistant for onboard memory pairing.
-- `lib/OSD.ahk` — On-screen display HUD notifications (standard text and compact icon modes).
-- `lib/QuickRemap.ahk` — Fast in-app key remapping listener.
-- `web/index.html` — Studio workspace, interactive mouse stage, button callouts, and modals.
-- `web/style.css` — Modern Cyber Slate & Obsidian design system.
-- `web/app.js` — Client-side UI logic, SVG leader line rendering, macro drag-and-drop, and catalog drawer.
-- `settings.ini` — User profiles, button assignments, hardware F-key mappings, and macro sequences.
-- `build.bat` — One-click compilation pipeline building `MyMouseMyChoice.exe` and Inno Setup installer.
+- `rust/src/bin/mmmc_studio.rs` — Pure-Rust `eframe`/`egui` Studio entry point, single-instance Win32 wake, tray & OSD thread, Per-Monitor V2 DPI setup.
+- `rust/src/main.rs` — Headless `mmmc-engine.exe` entry point.
+- `rust/src/bin/mmmc_hidpp_probe.rs` — Read-only HID++ 2.0/4.2 device, button-spy, and onboard memory probe CLI.
+- `rust/src/hidpp/` — Native Logitech HID++ protocol (`mod.rs`) and background auto-reconnect daemon (`daemon.rs`) implementing `0x1004` battery, `0x8100` onboard profiles read/write + CRC-16/CCITT, and `0x8110` 11-button spy.
+- `rust/src/engine/` — Core `ProfileEngine`, B-Shift layers, macro/sequence workers, `QuickRemap`, and `SnapTap` SOCD cleaner.
+- `rust/src/hooks.rs` — Low-level Win32 keyboard/mouse hooks with native Host Mode raw-click suppression.
+- `rust/src/window_monitor.rs` — Per-Monitor V2 DPI-aware focus + hover monitor (`WindowFromPoint` + UWP unwrapping + Focus Follows Mouse).
+- `rust/src/osd.rs` — Native Win32 cursor-monitor OSD (Text + real PNG Icon-Only mode).
+- `rust/src/ui/` — Native `egui` Studio UI (`mod.rs`, `mouse_diagram.rs`, `action_editor.rs`, `onboard_page.rs`, `modals.rs`, `icon_extract.rs`, `catalog.rs`, `theme.rs`).
+- `rust/src/config/mod.rs` — `settings.ini` loader/saver with full backward compatibility.
+- `assets/` — Mouse diagram PNGs and application icons.
+- `settings.default.ini` — Default configuration template copied to `settings.ini` on first run.
 
 ---
 
 ## 🔨 Building from Source
 
-To compile the standalone binary and installer:
-1. Run `build.bat` from the root directory.
-2. The pipeline compiles `MyMouseMyChoice.ahk` into `MyMouseMyChoice.exe` using `tools/Compiler/Ahk2Exe.exe`.
-3. If Inno Setup 6 is installed, `dist/MyMouseMyChoice_Setup_v2.0.exe` is generated automatically.
+Requires the [Rust toolchain](https://rustup.rs/) (MSVC target on Windows):
+
+```powershell
+# Run tests
+cargo test --manifest-path rust\Cargo.toml
+
+# Build optimized release binaries
+cargo build --release --manifest-path rust\Cargo.toml
+```
+
+Compiled binaries are output to `target\release\` (`mmmc-studio.exe`, `mmmc-engine.exe`, `mmmc-hidpp-probe.exe`).
