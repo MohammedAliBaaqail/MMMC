@@ -1261,12 +1261,14 @@ impl ProfileEngine {
             self.stop_all_running_macros(true);
             self.snap_tap.reset();
             self.quick_remap.reset();
+            self.injector.speak("App stopped");
             self.notify_osd(
                 "My Mouse My Choice: STOPPED",
                 "All intercepts suspended",
                 3000,
             );
         } else {
+            self.injector.speak("App active");
             self.notify_osd(
                 "My Mouse My Choice: ACTIVE",
                 "Mouse intercepts and macros resumed",

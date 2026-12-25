@@ -56,6 +56,7 @@ thread_local! {
 struct StudioCallbacks {
     osd: OsdHandle,
     tx: Sender<EngineEvent>,
+    pending_show: Arc<AtomicBool>,
     pending_toggle_visible: Arc<AtomicBool>,
     studio_visible: Arc<AtomicBool>,
     egui_ctx: Arc<RwLock<Option<egui::Context>>>,
@@ -135,11 +136,24 @@ impl EngineCallbacks for StudioCallbacks {
     }
 
     fn on_toggle_studio(&self) {
-        self.pending_toggle_visible.store(true, Ordering::Release);
-        if let Some(ref ctx) = *self.egui_ctx.read() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            ctx.request_repaint();
+        let currently_visible = self.studio_visible.load(Ordering::Acquire);
+        if currently_visible {
+            mmmc_core::voice::speak("Studio hidden");
+            self.pending_toggle_visible.store(true, Ordering::Release);
+            if let Some(ref ctx) = *self.egui_ctx.read() {
+                ctx.request_repaint();
+            }
+        } else {
+            mmmc_core::voice::speak("Studio opened");
+            self.pending_show.store(true, Ordering::Release);
+            self.studio_visible.store(true, Ordering::Release);
+            wake_studio_window_win32();
+            if let Some(ref ctx) = *self.egui_ctx.read() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -400,6 +414,7 @@ fn main() {
     let callbacks = Arc::new(StudioCallbacks {
         osd: osd_handle.clone(),
         tx: tx.clone(),
+        pending_show: pending_show.clone(),
         pending_toggle_visible: pending_toggle_visible.clone(),
         studio_visible: studio_visible.clone(),
         egui_ctx: egui_ctx_holder.clone(),

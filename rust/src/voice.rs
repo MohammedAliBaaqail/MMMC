@@ -10,6 +10,10 @@ const WAV_SAVED: &[u8] = include_bytes!("../../assets/voice/saved.wav");
 const WAV_CANCELLED: &[u8] = include_bytes!("../../assets/voice/cancelled.wav");
 const WAV_PROFILE_CREATED: &[u8] = include_bytes!("../../assets/voice/profile_created.wav");
 const WAV_PROFILE_EXISTS: &[u8] = include_bytes!("../../assets/voice/profile_exists.wav");
+const WAV_STUDIO_SHOWN: &[u8] = include_bytes!("../../assets/voice/studio_shown.wav");
+const WAV_STUDIO_HIDDEN: &[u8] = include_bytes!("../../assets/voice/studio_hidden.wav");
+const WAV_APP_STOPPED: &[u8] = include_bytes!("../../assets/voice/app_stopped.wav");
+const WAV_APP_ACTIVE: &[u8] = include_bytes!("../../assets/voice/app_active.wav");
 
 fn clip_for_phrase(phrase: &str) -> Option<&'static [u8]> {
     match phrase.trim().to_ascii_lowercase().as_str() {
@@ -21,6 +25,10 @@ fn clip_for_phrase(phrase: &str) -> Option<&'static [u8]> {
         "cancelled" => Some(WAV_CANCELLED),
         "profile created" => Some(WAV_PROFILE_CREATED),
         "profile exists" => Some(WAV_PROFILE_EXISTS),
+        "studio opened" => Some(WAV_STUDIO_SHOWN),
+        "studio hidden" => Some(WAV_STUDIO_HIDDEN),
+        "app stopped" => Some(WAV_APP_STOPPED),
+        "app active" => Some(WAV_APP_ACTIVE),
         _ => None,
     }
 }
