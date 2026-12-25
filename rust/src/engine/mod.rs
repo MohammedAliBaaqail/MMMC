@@ -5,6 +5,7 @@ use crate::config::{
     ActionDef, ActionPreset, ActionType, AppConfig, FocusOnHoverMode, GlobalShortcutsConfig, Layer,
     MacroStep, NotificationMode, PlayType, ProfileMeta, ShortcutId, SnapTapMode, StepAction,
 };
+use crate::hidpp::HidppStatus;
 use crate::injector::InputInjector;
 use crate::keys::{
     alt_key, ctrl_key, is_custom_click_action, lwin_key, parse_ahk_command, parse_key_name,
@@ -44,6 +45,7 @@ pub struct UiSharedState {
     pub rapid_fire_enabled: bool,
     pub quick_remap_mode: QuickRemapMode,
     pub interception_available: bool,
+    pub hidpp_status: HidppStatus,
     pub pressed_buttons: HashSet<String>,
     pub button_flash_at: HashMap<String, Instant>,
     pub last_wheel_flash: Option<(String, Instant)>,
@@ -63,6 +65,7 @@ impl UiSharedState {
             rapid_fire_enabled: false,
             quick_remap_mode: QuickRemapMode::Idle,
             interception_available,
+            hidpp_status: HidppStatus::default(),
             pressed_buttons: HashSet::new(),
             button_flash_at: HashMap::new(),
             last_wheel_flash: None,
@@ -76,7 +79,9 @@ impl UiSharedState {
 #[derive(Debug, Clone)]
 pub enum EngineEvent {
     HardwareKey { hw_key: String, is_down: bool },
+    DirectButton { btn_id: String, is_down: bool },
     VisualButton { hw_key: String, is_down: bool },
+    HidppStatusUpdated(HidppStatus),
     VisualWheel { dir: WheelDir },
     Wheel { dir: WheelDir },
     SnapTapKey { key: SnapKey, is_down: bool },
@@ -113,6 +118,7 @@ pub enum EngineEvent {
     UpdateAppSettings {
         notification_mode: NotificationMode,
         mute_when_focused: bool,
+        pause_gpu_when_unfocused: bool,
         snap_tap_enabled: bool,
         snap_tap_mode: SnapTapMode,
         snap_tap_dwell_ms: u64,
@@ -124,6 +130,7 @@ pub enum EngineEvent {
     ImportConfigBackup(PathBuf),
     InjectVirtualKeyDelayed { hw_key: String, delay_secs: u64 },
     UpdateGameKeyDelay(u64),
+    SetSwitchOnHoverAll(bool),
     SetStudioFocused(bool),
     SetStudioRecording(bool),
     StudioKeyCaptured { vk: u16, is_down: bool },
@@ -138,6 +145,7 @@ pub struct HookSnapshot {
     pub quick_remap_state: Option<QuickRemapMode>,
     pub snap_tap_active: bool,
     pub rapid_fire_enabled: bool,
+    pub hidpp_host_mode: bool,
     pub mapped_hw_keys: HashSet<String>,
     pub needs_wheel_intercept: bool,
     pub needs_left_click_intercept: bool,
@@ -217,6 +225,7 @@ pub struct ProfileEngine {
 
     pub snap_tap: SnapTap,
     pub quick_remap: QuickRemap,
+    pub hidpp_status: HidppStatus,
     pub is_studio_focused: bool,
     pub is_studio_recording: bool,
 
@@ -272,6 +281,7 @@ impl ProfileEngine {
             rapid_fire_cancel: None,
             snap_tap,
             quick_remap: QuickRemap::new(),
+            hidpp_status: HidppStatus::default(),
             is_studio_focused: false,
             is_studio_recording: false,
             started_at: Instant::now(),
@@ -319,6 +329,7 @@ impl ProfileEngine {
         ui.is_suspended = self.is_master_suspended;
         ui.rapid_fire_enabled = self.rapid_fire_enabled;
         ui.quick_remap_mode = self.quick_remap.mode();
+        ui.hidpp_status = self.hidpp_status.clone();
         ui.pressed_buttons = self.physical_button_states.clone();
         ui.pressed_buttons.extend(self.visual_pressed_buttons.iter().cloned());
         let now = Instant::now();
@@ -419,6 +430,9 @@ impl ProfileEngine {
             quick_remap_state: Some(self.quick_remap.mode()),
             snap_tap_active,
             rapid_fire_enabled: self.rapid_fire_enabled && !self.is_master_suspended,
+            hidpp_host_mode: !self.is_master_suspended
+                && self.hidpp_status.host_mode
+                && self.hidpp_status.spy_active,
             mapped_hw_keys,
             needs_wheel_intercept,
             needs_left_click_intercept,
@@ -503,6 +517,11 @@ impl ProfileEngine {
     pub fn handle_event(&mut self, event: EngineEvent) -> bool {
         match event {
             EngineEvent::HardwareKey { hw_key, is_down } => {
+                // In Native HID++ Host Mode, `0x8110` drives ALL 11 buttons directly
+                // (including LeftClick & RightClick) in exact order; ignore duplicate Windows hook events.
+                if self.hidpp_status.host_mode && self.hidpp_status.spy_active {
+                    return true;
+                }
                 if hw_key.eq_ignore_ascii_case("WheelLeft")
                     || hw_key.eq_ignore_ascii_case("WheelRight")
                     || hw_key.eq_ignore_ascii_case("TiltLeft")
@@ -515,6 +534,48 @@ impl ProfileEngine {
                     self.handle_hw_key(&hw_key, is_down);
                 }
             }
+            EngineEvent::DirectButton { btn_id, is_down } => {
+                // Always track visual press state for live highlight in Studio
+                if is_down {
+                    self.visual_pressed_buttons.insert(btn_id.clone());
+                    self.button_flash_at.insert(btn_id.clone(), Instant::now());
+                } else {
+                    self.visual_pressed_buttons.remove(&btn_id);
+                }
+
+                if self.is_master_suspended {
+                    return true;
+                }
+
+                // In Host Mode, never hijack plain unmapped LeftClick/RightClick so Windows clicking stays safe.
+                if matches!(btn_id.as_str(), "LeftClick" | "RightClick") {
+                    if btn_id == "LeftClick" && self.rapid_fire_enabled {
+                        self.handle_rapid_fire(is_down);
+                        return true;
+                    }
+                    let mapping = self.config.get_button_mapping(&self.current_profile, &btn_id);
+                    let layer = self.current_layer();
+                    let act = mapping.for_layer(layer);
+                    let default_key = if btn_id == "LeftClick" { "LButton" } else { "RButton" };
+                    let custom = is_custom_click_action(&act.cmd, act.action_type, default_key);
+                    let already_dispatched = self.button_dispatched_layer.contains_key(&btn_id)
+                        || self.active_held_buttons.contains_key(&btn_id)
+                        || self.deactivated_while_held.contains_key(&btn_id);
+                    if !custom && !already_dispatched {
+                        if !is_down {
+                            self.physical_button_states.remove(&btn_id);
+                        }
+                        return true;
+                    }
+                }
+
+                self.dispatch_button(&btn_id, is_down);
+                self.callbacks.on_state_changed();
+            }
+            EngineEvent::HidppStatusUpdated(status) => {
+                self.hidpp_status = status;
+                self.callbacks.on_state_changed();
+            }
             EngineEvent::VisualButton { hw_key, is_down } => {
                 let resolved = self
                     .config
@@ -525,6 +586,12 @@ impl ProfileEngine {
                         "mbutton" | "middle" => Some("Middle".to_string()),
                         "xbutton1" | "back" => Some("Back".to_string()),
                         "xbutton2" | "forward" => Some("Forward".to_string()),
+                        "dpishift" => Some("DpiShift".to_string()),
+                        "tiltleft" | "wheelleft" => Some("TiltLeft".to_string()),
+                        "tiltright" | "wheelright" => Some("TiltRight".to_string()),
+                        "profilecycle" | "g9" => Some("ProfileCycle".to_string()),
+                        "g8" => Some("G8".to_string()),
+                        "g7" => Some("G7".to_string()),
                         _ => None,
                     });
                 if let Some(btn_id) = resolved {
@@ -534,6 +601,7 @@ impl ProfileEngine {
                     } else {
                         self.visual_pressed_buttons.remove(&btn_id);
                     }
+                    self.callbacks.on_state_changed();
                 }
             }
             EngineEvent::VisualWheel { dir } => {
@@ -836,12 +904,14 @@ impl ProfileEngine {
             EngineEvent::UpdateAppSettings {
                 notification_mode,
                 mute_when_focused,
+                pause_gpu_when_unfocused,
                 snap_tap_enabled,
                 snap_tap_mode,
                 snap_tap_dwell_ms,
             } => {
                 self.config.settings.notification_mode = notification_mode;
                 self.config.settings.mute_when_focused = mute_when_focused;
+                self.config.settings.pause_gpu_when_unfocused = pause_gpu_when_unfocused;
                 self.config.settings.snap_tap_enabled = snap_tap_enabled;
                 self.config.settings.snap_tap_mode = snap_tap_mode;
                 self.config.settings.snap_tap_dwell_ms = snap_tap_dwell_ms;
@@ -967,6 +1037,18 @@ impl ProfileEngine {
                 self.config.general.game_key_delay_ms = ms.min(200);
                 let _ = self.config.save_general_settings();
                 self.push_activity("SYSTEM", format!("Game Key Delay set to {} ms", self.config.general.game_key_delay_ms), "");
+                self.callbacks.on_state_changed();
+            }
+            EngineEvent::SetSwitchOnHoverAll(enabled) => {
+                self.config.general.switch_on_hover_all = enabled;
+                let _ = self.config.save_general_settings();
+                let msg = if enabled {
+                    "ON — All profiles switch on hover"
+                } else {
+                    "OFF — Per-profile hover mode"
+                };
+                self.push_activity("SYSTEM", format!("Global Hover Override: {msg}"), "");
+                self.notify_osd("Global Hover Switch", msg, 2200);
                 self.callbacks.on_state_changed();
             }
             EngineEvent::SetStudioFocused(focused) => {
@@ -1108,6 +1190,11 @@ impl ProfileEngine {
             log::info!(
                 "AutoSwitch: {reason} -> {profile} (was: {})",
                 self.current_profile
+            );
+            self.push_activity(
+                "PROFILE",
+                format!("AutoSwitch -> {profile}"),
+                reason.to_string(),
             );
             self.set_profile(profile);
         }

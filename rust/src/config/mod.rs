@@ -282,6 +282,7 @@ pub struct GeneralConfig {
     pub run_at_startup: bool,
     pub focus_on_hover_mode: FocusOnHoverMode,
     pub focus_on_hover_delay_ms: u64,
+    pub switch_on_hover_all: bool,
     pub mouse_image: String,
 }
 
@@ -294,6 +295,7 @@ impl Default for GeneralConfig {
             run_at_startup: false,
             focus_on_hover_mode: FocusOnHoverMode::Profile,
             focus_on_hover_delay_ms: 120,
+            switch_on_hover_all: false,
             mouse_image: "g502x.png".to_string(),
         }
     }
@@ -379,6 +381,7 @@ pub fn default_button_layouts() -> Vec<ButtonLayoutDef> {
 pub struct SettingsConfig {
     pub notification_mode: NotificationMode,
     pub mute_when_focused: bool,
+    pub pause_gpu_when_unfocused: bool,
     pub snap_tap_enabled: bool,
     pub snap_tap_mode: SnapTapMode,
     pub snap_tap_dwell_ms: u64,
@@ -389,6 +392,7 @@ impl Default for SettingsConfig {
         Self {
             notification_mode: NotificationMode::Text,
             mute_when_focused: true,
+            pause_gpu_when_unfocused: true,
             snap_tap_enabled: false,
             snap_tap_mode: SnapTapMode::Games,
             snap_tap_dwell_ms: 100,
@@ -396,7 +400,7 @@ impl Default for SettingsConfig {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ProfileMeta {
     pub target_exe: String,
     pub icon: String,
@@ -786,6 +790,10 @@ impl AppConfig {
                 .and_then(|v| v.parse::<u64>().ok())
                 .unwrap_or(120)
                 .clamp(0, 1000),
+            switch_on_hover_all: ini
+                .get("General", "SwitchOnHoverAll")
+                .map(parse_bool)
+                .unwrap_or(false),
             mouse_image: {
                 let raw = ini.get_or("General", "MouseImage", "g502x.png");
                 let trimmed = raw.trim();
@@ -807,6 +815,10 @@ impl AppConfig {
             ),
             mute_when_focused: ini
                 .get("Settings", "MuteWhenFocused")
+                .map(parse_bool)
+                .unwrap_or(true),
+            pause_gpu_when_unfocused: ini
+                .get("Settings", "PauseGpuWhenUnfocused")
                 .map(parse_bool)
                 .unwrap_or(true),
             snap_tap_enabled: ini
@@ -1636,6 +1648,15 @@ impl AppConfig {
             "FocusOnHoverDelay",
             self.general.focus_on_hover_delay_ms.clamp(0, 1000).to_string(),
         );
+        self.ini.set(
+            "General",
+            "SwitchOnHoverAll",
+            if self.general.switch_on_hover_all {
+                "1"
+            } else {
+                "0"
+            },
+        );
         self.ini
             .set("General", "MouseImage", self.general.mouse_image.clone());
         self.ini.save(&self.config_path)
@@ -1661,6 +1682,15 @@ impl AppConfig {
             "Settings",
             "MuteWhenFocused",
             if self.settings.mute_when_focused {
+                "1"
+            } else {
+                "0"
+            },
+        );
+        self.ini.set(
+            "Settings",
+            "PauseGpuWhenUnfocused",
+            if self.settings.pause_gpu_when_unfocused {
                 "1"
             } else {
                 "0"

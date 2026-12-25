@@ -288,6 +288,9 @@ unsafe extern "system" fn mouse_hook_proc(
     // 2. Native mouse buttons & wheel interception (plus non-blocking live indicator feed)
     match msg {
         WM_MBUTTONDOWN | WM_MBUTTONUP => {
+            if snap.hidpp_host_mode {
+                return LRESULT(1);
+            }
             let is_down = msg == WM_MBUTTONDOWN;
             if snap.mapped_hw_keys.contains("mbutton") {
                 let _ = state.tx.send(EngineEvent::HardwareKey {
@@ -302,6 +305,9 @@ unsafe extern "system" fn mouse_hook_proc(
             });
         }
         WM_XBUTTONDOWN | WM_XBUTTONUP => {
+            if snap.hidpp_host_mode {
+                return LRESULT(1);
+            }
             let is_down = msg == WM_XBUTTONDOWN;
             let hw_key = match x_btn_hi {
                 1 => "XButton1",
@@ -321,6 +327,9 @@ unsafe extern "system" fn mouse_hook_proc(
             });
         }
         WM_MOUSEHWHEEL => {
+            if snap.hidpp_host_mode {
+                return LRESULT(1);
+            }
             let (hw_key, dir) = if wheel_delta > 0 {
                 ("WheelRight", WheelDir::Right)
             } else {
@@ -350,30 +359,38 @@ unsafe extern "system" fn mouse_hook_proc(
         WM_LBUTTONDOWN | WM_LBUTTONUP => {
             let is_down = msg == WM_LBUTTONDOWN;
             if snap.needs_left_click_intercept || snap.rapid_fire_enabled {
-                let _ = state.tx.send(EngineEvent::HardwareKey {
+                if !snap.hidpp_host_mode {
+                    let _ = state.tx.send(EngineEvent::HardwareKey {
+                        hw_key: "LeftClick".to_string(),
+                        is_down,
+                    });
+                }
+                return LRESULT(1);
+            }
+            if !snap.hidpp_host_mode {
+                let _ = state.tx.send(EngineEvent::VisualButton {
                     hw_key: "LeftClick".to_string(),
                     is_down,
                 });
-                return LRESULT(1);
             }
-            let _ = state.tx.send(EngineEvent::VisualButton {
-                hw_key: "LeftClick".to_string(),
-                is_down,
-            });
         }
         WM_RBUTTONDOWN | WM_RBUTTONUP => {
             let is_down = msg == WM_RBUTTONDOWN;
             if snap.needs_right_click_intercept {
-                let _ = state.tx.send(EngineEvent::HardwareKey {
+                if !snap.hidpp_host_mode {
+                    let _ = state.tx.send(EngineEvent::HardwareKey {
+                        hw_key: "RightClick".to_string(),
+                        is_down,
+                    });
+                }
+                return LRESULT(1);
+            }
+            if !snap.hidpp_host_mode {
+                let _ = state.tx.send(EngineEvent::VisualButton {
                     hw_key: "RightClick".to_string(),
                     is_down,
                 });
-                return LRESULT(1);
             }
-            let _ = state.tx.send(EngineEvent::VisualButton {
-                hw_key: "RightClick".to_string(),
-                is_down,
-            });
         }
         _ => {}
     }

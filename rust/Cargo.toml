@@ -16,6 +16,10 @@ path = "src/main.rs"
 name = "mmmc-studio"
 path = "src/bin/mmmc_studio.rs"
 
+[[bin]]
+name = "mmmc-hidpp-probe"
+path = "src/bin/mmmc_hidpp_probe.rs"
+
 [dependencies]
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
 egui = "0.31"
@@ -33,9 +37,12 @@ windows = { version = "0.58", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
 ] }
 libloading = "0.8"
+hidapi = "2.6"
 crossbeam-channel = "0.5"
 parking_lot = "0.12"
 log = "0.4"

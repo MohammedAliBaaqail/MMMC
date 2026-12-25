@@ -8,21 +8,26 @@ use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::Threading::{
     GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::HiDpi::{
+    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW,
-    GetWindowThreadProcessId, IsWindow, KillTimer, PostThreadMessageW, SetForegroundWindow,
-    SetTimer, TranslateMessage, WindowFromPoint, EVENT_SYSTEM_FOREGROUND, GA_ROOT, MSG,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_QUIT, WM_TIMER,
+    DispatchMessageW, EnumChildWindows, GetAncestor, GetClassNameW, GetCursorPos,
+    GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
+    KillTimer, PostThreadMessageW, SetForegroundWindow, SetTimer, TranslateMessage,
+    WindowFromPoint, EVENT_SYSTEM_FOREGROUND, GA_ROOT, MSG, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_QUIT, WM_TIMER,
 };
 
-const HOVER_TIMER_ID: usize = 1;
+const HOVER_CHECK_MS: u32 = 80;
 
 #[derive(Debug, Clone)]
 pub struct MonitorConfigSnapshot {
@@ -60,9 +65,12 @@ impl WindowMonitor {
         let join = thread::Builder::new()
             .name("mmmc-winmon".to_string())
             .spawn(move || unsafe {
+                // CRITICAL: Per-Monitor V2 DPI awareness so GetCursorPos & WindowFromPoint
+                // operate in true physical coordinates across mixed-DPI multi-monitor setups!
+                let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
                 tid_bg.store(GetCurrentThreadId(), Ordering::Release);
 
-                // Event-driven foreground window tracking (zero idle CPU)
+                // Event-driven foreground window tracking
                 let hook: HWINEVENTHOOK = SetWinEventHook(
                     EVENT_SYSTEM_FOREGROUND,
                     EVENT_SYSTEM_FOREGROUND,
@@ -73,29 +81,27 @@ impl WindowMonitor {
                     WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
                 );
 
-                // Check initial foreground window once
-                let fg = GetForegroundWindow();
-                if !fg.0.is_null() {
-                    evaluate_foreground(fg);
-                }
-
-                // Lightweight hover timer for SwitchOnHover & FocusFollowsMouse
-                let _ = SetTimer(None, HOVER_TIMER_ID, 100, None);
-
+                // Initial evaluation
                 let mut last_hover_hwnd: isize = 0;
                 let mut hover_start: Option<Instant> = None;
+                evaluate_window_state(&mut last_hover_hwnd, &mut hover_start);
+
+                // Capture OS-assigned timer ID (SetTimer(None, ...) ignores requested nIDEvent!)
+                let timer_id = SetTimer(None, 0, HOVER_CHECK_MS, None);
 
                 let mut msg = MSG::default();
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                    if msg.message == WM_TIMER && msg.wParam.0 == HOVER_TIMER_ID {
-                        evaluate_hover(&mut last_hover_hwnd, &mut hover_start);
+                    if timer_id != 0 && msg.message == WM_TIMER && msg.wParam.0 == timer_id {
+                        evaluate_window_state(&mut last_hover_hwnd, &mut hover_start);
                         continue;
                     }
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
 
-                let _ = KillTimer(None, HOVER_TIMER_ID);
+                if timer_id != 0 {
+                    let _ = KillTimer(None, timer_id);
+                }
                 if !hook.0.is_null() {
                     let _ = UnhookWinEvent(hook);
                 }
@@ -131,107 +137,230 @@ unsafe extern "system" fn win_event_proc(
     _time: u32,
 ) {
     if event == EVENT_SYSTEM_FOREGROUND && !hwnd.0.is_null() {
-        evaluate_foreground(hwnd);
+        let mut dummy_hwnd = 0isize;
+        let mut dummy_start = None;
+        evaluate_window_state(&mut dummy_hwnd, &mut dummy_start);
     }
 }
 
-fn evaluate_foreground(hwnd: HWND) {
-    let Some(state) = MONITOR_STATE.get() else {
-        return;
-    };
-    let Some(snap) = state.snapshot.try_read() else {
-        return;
-    };
-    if !snap.auto_switch_enabled || !snap.locked_profile.is_empty() {
-        return;
-    }
-
-    let Some((proc_name, win_class)) = query_window_info(hwnd) else {
-        return;
-    };
-    if is_ignored_shell_window(&proc_name, &win_class) {
-        return;
-    }
-
-    let matched = snap
-        .config
-        .find_profile_for_process(&proc_name, false)
-        .unwrap_or_else(|| snap.config.default_profile_name().to_string());
-
-    if matched != snap.current_profile {
-        let _ = state.tx.send(EngineEvent::AutoSwitchRequest {
-            profile: matched,
-            reason: format!("{proc_name} (focus)"),
-        });
-    }
+/// Returns `true` if `hwnd` is cloaked by DWM (hidden UWP app / other virtual desktop).
+unsafe fn is_window_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked: u32 = 0;
+    let res = DwmGetWindowAttribute(
+        hwnd,
+        DWMWA_CLOAKED,
+        &mut cloaked as *mut _ as *mut _,
+        std::mem::size_of::<u32>() as u32,
+    );
+    res.is_ok() && cloaked != 0
 }
 
-fn evaluate_hover(last_hover_hwnd: &mut isize, hover_start: &mut Option<Instant>) {
-    let Some(state) = MONITOR_STATE.get() else {
-        return;
-    };
-    let Some(snap) = state.snapshot.try_read() else {
-        return;
-    };
-
-    let need_switch_hover = snap.auto_switch_enabled
-        && snap.locked_profile.is_empty()
-        && snap.has_any_hover_profile;
-    let need_focus_hover = snap.focus_mode != FocusOnHoverMode::Off;
-
-    if !need_switch_hover && !need_focus_hover {
-        *last_hover_hwnd = 0;
-        *hover_start = None;
-        return;
+/// For UWP apps hosted inside `ApplicationFrameHost.exe`, find the real child process name.
+fn resolve_uwp_child_proc(parent: HWND, parent_pid: u32) -> Option<String> {
+    struct Ctx {
+        parent_pid: u32,
+        found_proc: Option<String>,
     }
-
-    let mut pt = POINT::default();
-    if unsafe { GetCursorPos(&mut pt) }.is_err() {
-        return;
-    }
-    let hwnd = unsafe { WindowFromPoint(pt) };
-    if hwnd.0.is_null() {
-        *last_hover_hwnd = 0;
-        *hover_start = None;
-        return;
-    }
-    let root = unsafe {
-        let r = GetAncestor(hwnd, GA_ROOT);
-        if r.0.is_null() {
-            hwnd
-        } else {
-            r
+    unsafe extern "system" fn child_proc(child: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam.0 as *mut Ctx);
+        let mut cpid: u32 = 0;
+        GetWindowThreadProcessId(child, Some(&mut cpid));
+        if cpid != 0 && cpid != ctx.parent_pid {
+            if let Some(path) = query_process_exe_path(child) {
+                if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                    if !name.eq_ignore_ascii_case("ApplicationFrameHost.exe") {
+                        ctx.found_proc = Some(name.to_string());
+                        return BOOL(0);
+                    }
+                }
+            }
         }
-    };
-
-    let Some((proc_name, win_class)) = query_window_info(root) else {
-        return;
-    };
-    if is_ignored_shell_window(&proc_name, &win_class) {
-        *last_hover_hwnd = 0;
-        *hover_start = None;
-        return;
+        BOOL(1)
     }
 
-    // 1. SwitchOnHover profile switching
-    if need_switch_hover {
-        let hover_prof = snap.config.find_profile_for_process(&proc_name, true);
-        let matched = if let Some(p) = hover_prof {
-            Some((p, format!("{proc_name} (hover)")))
-        } else {
-            let def_name = snap.config.default_profile_name();
-            let def_hover = snap
-                .config
-                .profile_metadata
-                .get(def_name)
-                .map(|m| m.switch_on_hover)
-                .unwrap_or(false);
-            if def_hover && snap.config.find_profile_for_process(&proc_name, false).is_none() {
-                Some((def_name.to_string(), format!("{proc_name} (default hover)")))
+    let mut ctx = Ctx {
+        parent_pid,
+        found_proc: None,
+    };
+    unsafe {
+        let _ = EnumChildWindows(
+            parent,
+            Some(child_proc),
+            LPARAM(&mut ctx as *mut _ as isize),
+        );
+    }
+    ctx.found_proc
+}
+
+/// Exact AutoHotkey `MouseGetPos(&mX, &mY, &mHwnd)` hit-test using Windows' kernel
+/// `WindowFromPoint` (which natively handles per-pixel alpha `UpdateLayeredWindow`,
+/// `WM_NCHITTEST` `HTTRANSPARENT`, `SetWindowRgn`, and cloaked windows!) + `GetAncestor(GA_ROOT)`.
+fn find_window_under_cursor(pt: POINT) -> Option<(HWND, String, String)> {
+    unsafe {
+        let raw = WindowFromPoint(pt);
+        if raw.0.is_null() {
+            return None;
+        }
+        let root = {
+            let r = GetAncestor(raw, GA_ROOT);
+            if r.0.is_null() {
+                raw
             } else {
-                None
+                r
             }
         };
+        let (mut proc_name, win_class) = query_window_info(root)?;
+        if proc_name.eq_ignore_ascii_case("ApplicationFrameHost.exe") {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(root, Some(&mut pid));
+            if let Some(real) = resolve_uwp_child_proc(root, pid) {
+                proc_name = real;
+            }
+        }
+        Some((root, proc_name, win_class))
+    }
+}
+
+fn is_own_studio_process(proc_name: &str) -> bool {
+    let p_lc = proc_name.to_ascii_lowercase();
+    matches!(
+        p_lc.as_str(),
+        "mmmc-engine.exe" | "mmmc-studio.exe" | "autohotkey64.exe" | "msedgewebview2.exe"
+    )
+}
+
+fn is_taskbar_or_desktop(proc_name: &str, win_class: &str) -> bool {
+    if matches!(
+        win_class,
+        "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "Progman"
+            | "WorkerW"
+            | "NotifyIconOverflowWindow"
+            | "TopLevelWindowForOverflowXamlIsland"
+    ) {
+        return true;
+    }
+    let p_lc = proc_name.to_ascii_lowercase();
+    p_lc == "explorer.exe" && win_class != "CabinetWClass"
+}
+
+/// Unified window monitor matching AutoHotkey's `CheckActiveWindow()` behavior:
+/// 1. Uses native `WindowFromPoint` + `GetAncestor(GA_ROOT)` (identical to AHK `MouseGetPos`).
+/// 2. Hovering over our own Studio window keeps the current profile stable.
+/// 3. Hovering over the Taskbar or Desktop wallpaper switches to the `Desktop` profile!
+/// 4. When `switch_on_hover_all` is ON: cursor hover forcefully overrides ALL profiles.
+/// 5. When `switch_on_hover_all` is OFF: checks per-profile `switch_on_hover` under cursor first,
+///    and falls back to the focused foreground window whenever cursor leaves a hover-enabled app.
+fn evaluate_window_state(last_hover_hwnd: &mut isize, hover_start: &mut Option<Instant>) {
+    let Some(state) = MONITOR_STATE.get() else {
+        return;
+    };
+    let snap = state.snapshot.read();
+
+    let force_hover_all = snap.config.general.switch_on_hover_all;
+    let need_switch_hover = snap.auto_switch_enabled
+        && snap.locked_profile.is_empty()
+        && (force_hover_all || snap.has_any_hover_profile);
+    let need_focus_hover = snap.focus_mode != FocusOnHoverMode::Off;
+
+    let mut pt = POINT::default();
+    let hovered = if (need_switch_hover || need_focus_hover)
+        && unsafe { GetCursorPos(&mut pt) }.is_ok()
+    {
+        find_window_under_cursor(pt)
+    } else {
+        None
+    };
+
+    // ── 1. Profile Auto-Switching (Unified Hover + Focused Fallback) ──
+    if snap.auto_switch_enabled && snap.locked_profile.is_empty() {
+        let mut matched: Option<(String, String)> = None;
+        let mut hovering_own_studio = false;
+
+        if need_switch_hover {
+            if let Some((_, ref hover_proc, ref hover_class)) = hovered {
+                if is_own_studio_process(hover_proc) {
+                    // Keep active profile stable while interacting with Studio UI
+                    hovering_own_studio = true;
+                } else if is_taskbar_or_desktop(hover_proc, hover_class) {
+                    // Hovering Taskbar or Desktop wallpaper -> switch to Desktop profile!
+                    let def_name = snap.config.default_profile_name();
+                    let allow_desktop_hover = force_hover_all
+                        || snap
+                            .config
+                            .profile_metadata
+                            .get(def_name)
+                            .map(|m| m.switch_on_hover)
+                            .unwrap_or(false);
+                    if allow_desktop_hover {
+                        matched = Some((
+                            def_name.to_string(),
+                            format!("{hover_class} (taskbar/desktop hover)"),
+                        ));
+                    }
+                } else if force_hover_all {
+                    // Force Override ALL Profiles: cursor position is 100% authoritative!
+                    let prof = snap
+                        .config
+                        .find_profile_for_process(hover_proc, false)
+                        .unwrap_or_else(|| snap.config.default_profile_name().to_string());
+                    matched = Some((prof, format!("{hover_proc} (global hover)")));
+                } else {
+                    // Per-profile hover mode
+                    if let Some(p) = snap.config.find_profile_for_process(hover_proc, true) {
+                        matched = Some((p, format!("{hover_proc} (hover)")));
+                    } else {
+                        let def_name = snap.config.default_profile_name();
+                        let def_hover = snap
+                            .config
+                            .profile_metadata
+                            .get(def_name)
+                            .map(|m| m.switch_on_hover)
+                            .unwrap_or(false);
+                        if def_hover
+                            && snap.config.find_profile_for_process(hover_proc, false).is_none()
+                        {
+                            matched = Some((
+                                def_name.to_string(),
+                                format!("{hover_proc} (default hover)"),
+                            ));
+                        }
+                    }
+                }
+            } else if force_hover_all {
+                matched = Some((
+                    snap.config.default_profile_name().to_string(),
+                    "Desktop (global hover)".to_string(),
+                ));
+            }
+        }
+
+        // If NOT in force-hover-all mode and cursor isn't over a hover-enabled profile (or Studio),
+        // fall back to the focused foreground window (identical to AHK CheckActiveWindow).
+        if !hovering_own_studio && matched.is_none() && !force_hover_all {
+            let fg = unsafe { GetForegroundWindow() };
+            if !fg.0.is_null() {
+                if let Some((mut fg_proc, fg_class)) = query_window_info(fg) {
+                    if fg_proc.eq_ignore_ascii_case("ApplicationFrameHost.exe") {
+                        let mut pid = 0u32;
+                        unsafe {
+                            GetWindowThreadProcessId(fg, Some(&mut pid));
+                        }
+                        if let Some(real) = resolve_uwp_child_proc(fg, pid) {
+                            fg_proc = real;
+                        }
+                    }
+                    if !is_ignored_focus_window(&fg_proc, &fg_class) {
+                        let prof = snap
+                            .config
+                            .find_profile_for_process(&fg_proc, false)
+                            .unwrap_or_else(|| snap.config.default_profile_name().to_string());
+                        matched = Some((prof, format!("{fg_proc} (focus)")));
+                    }
+                }
+            }
+        }
 
         if let Some((prof, reason)) = matched {
             if prof != snap.current_profile {
@@ -242,8 +371,21 @@ fn evaluate_hover(last_hover_hwnd: &mut isize, hover_start: &mut Option<Instant>
         }
     }
 
-    // 2. FocusFollowsMouse hover dwell activation
+    // ── 2. Focus-Follows-Mouse Hover Dwell Activation ──
     if !need_focus_hover {
+        *last_hover_hwnd = 0;
+        *hover_start = None;
+        return;
+    }
+
+    let Some((root, proc_name, win_class)) = hovered else {
+        *last_hover_hwnd = 0;
+        *hover_start = None;
+        return;
+    };
+    if is_ignored_focus_window(&proc_name, &win_class) {
+        *last_hover_hwnd = 0;
+        *hover_start = None;
         return;
     }
 
@@ -303,6 +445,60 @@ fn evaluate_hover(last_hover_hwnd: &mut isize, hover_start: &mut Option<Instant>
     }
 }
 
+pub fn list_running_windows() -> Vec<(String, String, PathBuf)> {
+    use std::collections::HashSet;
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW};
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if !IsWindowVisible(hwnd).as_bool() || is_window_cloaked(hwnd) {
+            return BOOL(1);
+        }
+        let mut title_buf = [0u16; 256];
+        let tlen = GetWindowTextW(hwnd, &mut title_buf);
+        if tlen <= 0 {
+            return BOOL(1);
+        }
+        let title = String::from_utf16_lossy(&title_buf[..tlen as usize])
+            .trim()
+            .to_string();
+        if title.is_empty() || title == "Program Manager" {
+            return BOOL(1);
+        }
+        let Some((mut exe_name, win_class)) = query_window_info(hwnd) else {
+            return BOOL(1);
+        };
+        if exe_name.eq_ignore_ascii_case("ApplicationFrameHost.exe") {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if let Some(real) = resolve_uwp_child_proc(hwnd, pid) {
+                exe_name = real;
+            }
+        }
+        if is_ignored_focus_window(&exe_name, &win_class) {
+            return BOOL(1);
+        }
+        let exe_path = query_process_exe_path(hwnd).unwrap_or_else(|| PathBuf::from(&exe_name));
+        let out = &mut *(lparam.0 as *mut Vec<(String, String, PathBuf)>);
+        out.push((exe_name, title, exe_path));
+        BOOL(1)
+    }
+
+    let mut raw: Vec<(String, String, PathBuf)> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(enum_proc), LPARAM(&mut raw as *mut _ as isize));
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for (exe, title, path) in raw {
+        let key = exe.to_ascii_lowercase();
+        if seen.insert(key) {
+            out.push((exe, title, path));
+        }
+    }
+    out.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+    out
+}
+
 pub fn get_focused_process_info() -> Option<(String, PathBuf)> {
     let hwnd = unsafe { GetForegroundWindow() };
     if hwnd.0.is_null() {
@@ -355,19 +551,20 @@ fn query_process_exe_path(hwnd: HWND) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf16_lossy(&buf[..size as usize])))
 }
 
-fn is_ignored_shell_window(proc_name: &str, win_class: &str) -> bool {
+fn is_ignored_focus_window(proc_name: &str, win_class: &str) -> bool {
+    if is_own_studio_process(proc_name) {
+        return true;
+    }
     let p_lc = proc_name.to_ascii_lowercase();
     if matches!(
         p_lc.as_str(),
-        "mmmc-engine.exe"
-            | "mmmc-studio.exe"
-            | "autohotkey64.exe"
-            | "msedgewebview2.exe"
-            | "searchhost.exe"
+        "searchhost.exe"
             | "startmenuexperiencehost.exe"
             | "shellexperiencehost.exe"
             | "multitaskingview.exe"
             | "dwm.exe"
+            | "nvidia overlay.exe"
+            | "nvidia share.exe"
     ) {
         return true;
     }

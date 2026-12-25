@@ -58,3 +58,14 @@ Desktop.ini
 
 # Rust build artifacts (keep rust/bin/ tracked for prebuilt Windows binaries)
 rust/target/
+
+# Legacy AutoHotkey + WebView2 UI (kept locally only, not pushed to GitHub)
+MyMouseMyChoice.ahk
+MyMouseMyChoice.exe
+WebView2Loader.dll
+lib/
+web/
+build.bat
+installer.iss
+tools/Compiler/
+ShareTech-Regular.ttf

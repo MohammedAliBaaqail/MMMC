@@ -86,6 +86,7 @@ pub fn render_mouse_diagram(
     calib_draft: &mut HashMap<String, (f32, f32)>,
     texture_cache: &MouseTextureCache,
     is_dragging_command: bool,
+    hidpp_host_mode: bool,
 ) -> DiagramOutput {
     let avail = ui.available_rect_before_wrap();
     let total_rect = Rect::from_min_size(
@@ -357,10 +358,21 @@ pub fn render_mouse_diagram(
             Vec2::new((tag_galley.size().x + 8.0).min(card_rect.width() - 16.0), 15.0),
         );
 
-        let hw_rect_opt = if !btn.hw_key.is_empty() {
-            let hw_color = hw_key_badge_color(&btn.hw_key, accent);
+        let hw_label = if hidpp_host_mode
+            && !matches!(btn.id.as_str(), "WheelUp" | "WheelDown" | "LeftClick" | "RightClick")
+        {
+            "HID++"
+        } else {
+            btn.hw_key.as_str()
+        };
+        let hw_rect_opt = if !hw_label.is_empty() {
+            let hw_color = if hw_label == "HID++" {
+                ACCENT_CYAN
+            } else {
+                hw_key_badge_color(hw_label, accent)
+            };
             let hw_galley = painter.layout_no_wrap(
-                btn.hw_key.clone(),
+                hw_label.to_string(),
                 FontId::monospace(9.0),
                 hw_color,
             );

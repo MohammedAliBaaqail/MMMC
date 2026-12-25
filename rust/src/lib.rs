@@ -1,5 +1,6 @@
 pub mod config;
 pub mod engine;
+pub mod hidpp;
 pub mod hooks;
 pub mod injector;
 pub mod keys;

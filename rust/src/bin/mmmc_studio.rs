@@ -3,6 +3,7 @@
 use crossbeam_channel::{unbounded, Sender};
 use mmmc_core::config::AppConfig;
 use mmmc_core::engine::{EngineCallbacks, EngineEvent, ProfileEngine, UiSharedState};
+use mmmc_core::hidpp::{start_hidpp_daemon, HidppStatus};
 use mmmc_core::hooks::HookController;
 use mmmc_core::injector::HybridInjector;
 use mmmc_core::osd::{OsdHandle, OsdWindow};
@@ -28,6 +29,10 @@ use windows::Win32::System::Threading::{
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
     PROCESS_POWER_THROTTLING_STATE,
 };
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, SetThreadDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW,
     PostMessageW, PostQuitMessage, PostThreadMessageW, RegisterClassW, SetForegroundWindow,
@@ -52,17 +57,80 @@ struct StudioCallbacks {
     osd: OsdHandle,
     tx: Sender<EngineEvent>,
     pending_toggle_visible: Arc<AtomicBool>,
+    studio_visible: Arc<AtomicBool>,
     egui_ctx: Arc<RwLock<Option<egui::Context>>>,
+    ui_state: Arc<RwLock<UiSharedState>>,
+    asset_root: Option<PathBuf>,
+}
+
+fn resolve_profile_icon_path(
+    profile_name: &str,
+    ui_state: &Arc<RwLock<UiSharedState>>,
+    asset_root: Option<&Path>,
+) -> Option<PathBuf> {
+    let root = asset_root?;
+    let icons_dir = root.join("web").join("icons");
+    if !icons_dir.is_dir() {
+        return None;
+    }
+    let mut candidates = Vec::new();
+    {
+        let s = ui_state.read();
+        if let Some(meta) = s.config.profile_metadata.get(profile_name) {
+            for part in meta.target_exe.split(',') {
+                let exe = part.trim();
+                if !exe.is_empty() {
+                    let stem = exe
+                        .strip_suffix(".exe")
+                        .or_else(|| exe.strip_suffix(".EXE"))
+                        .unwrap_or(exe)
+                        .to_ascii_lowercase();
+                    candidates.push(stem);
+                }
+            }
+        }
+    }
+    candidates.push(profile_name.trim().to_ascii_lowercase());
+
+    let entries = std::fs::read_dir(&icons_dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let is_png = p
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case("png"))
+            .unwrap_or(false);
+        if !is_png {
+            continue;
+        }
+        let stem = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if candidates.iter().any(|c| c == &stem) {
+            return Some(p);
+        }
+    }
+    None
 }
 
 impl EngineCallbacks for StudioCallbacks {
     fn show_osd(&self, title: &str, subtitle: &str, duration_ms: u32) {
-        self.osd.show(title, subtitle, duration_ms);
+        let icon_path = if let Some(prof) = title.strip_prefix("Profile: ") {
+            resolve_profile_icon_path(prof.trim(), &self.ui_state, self.asset_root.as_deref())
+        } else {
+            None
+        };
+        self.osd
+            .show_with_icon(title, subtitle, icon_path, duration_ms);
     }
 
     fn on_state_changed(&self) {
-        if let Some(ref ctx) = *self.egui_ctx.read() {
-            ctx.request_repaint();
+        if self.studio_visible.load(Ordering::Acquire) {
+            if let Some(ref ctx) = *self.egui_ctx.read() {
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -156,6 +224,7 @@ fn load_window_icon(asset_root: Option<&Path>) -> Option<Arc<egui::IconData>> {
 
 fn apply_process_hardening() {
     unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = timeBeginPeriod(1);
         let hproc = GetCurrentProcess();
         let _ = SetPriorityClass(hproc, HIGH_PRIORITY_CLASS);
@@ -244,6 +313,7 @@ fn main() {
     let pending_show = Arc::new(AtomicBool::new(false));
     let pending_toggle_visible = Arc::new(AtomicBool::new(false));
     let pending_exit = Arc::new(AtomicBool::new(false));
+    let studio_visible = Arc::new(AtomicBool::new(!minimized));
     let egui_ctx_holder: Arc<RwLock<Option<egui::Context>>> = Arc::new(RwLock::new(None));
 
     let injector = Arc::new(HybridInjector::new(config.general.use_interception_driver));
@@ -266,7 +336,9 @@ fn main() {
 
     // Spawn dedicated Win32 Tray + OSD thread
     let tray_tid = Arc::new(AtomicU32::new(0));
+    let osd_ready = Arc::new(AtomicBool::new(false));
     let tray_tid_bg = tray_tid.clone();
+    let osd_ready_bg = osd_ready.clone();
     let tray_icon_path = asset_root
         .as_ref()
         .map(|r| r.join("assets").join("app.ico"))
@@ -282,11 +354,13 @@ fn main() {
     let tray_join = thread::Builder::new()
         .name("mmmc-tray".to_string())
         .spawn(move || unsafe {
+            let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             tray_tid_bg.store(GetCurrentThreadId(), Ordering::Release);
             let _osd_win = OsdWindow::create(notif_mode);
             if let Some(ref w) = _osd_win {
                 *osd_slot_bg.write() = w.handle();
             }
+            osd_ready_bg.store(true, Ordering::Release);
             if let Some(tray_hwnd) = create_tray_host_window() {
                 let tray = TrayIcon::create(tray_hwnd, tray_icon_path.as_deref());
                 TRAY_CTX.with(|cell| {
@@ -314,9 +388,9 @@ fn main() {
         })
         .expect("failed to spawn tray thread");
 
-    // Give tray/OSD thread a brief moment to initialize OSD handle
-    for _ in 0..20 {
-        if tray_tid.load(Ordering::Acquire) != 0 {
+    // Wait until OSD window handle is actually initialized (never grab noop!)
+    for _ in 0..100 {
+        if osd_ready.load(Ordering::Acquire) {
             break;
         }
         thread::sleep(Duration::from_millis(5));
@@ -327,7 +401,10 @@ fn main() {
         osd: osd_handle.clone(),
         tx: tx.clone(),
         pending_toggle_visible: pending_toggle_visible.clone(),
+        studio_visible: studio_visible.clone(),
         egui_ctx: egui_ctx_holder.clone(),
+        ui_state: ui_state.clone(),
+        asset_root: asset_root.clone(),
     });
 
     let engine = ProfileEngine::new(config.clone(), injector.clone(), callbacks);
@@ -349,6 +426,7 @@ fn main() {
     let ui_state_eng = ui_state.clone();
     let osd_slot_eng = osd_handle_slot.clone();
     let injector_eng = injector.clone();
+    let studio_visible_eng = studio_visible.clone();
     let egui_ctx_eng = egui_ctx_holder.clone();
 
     let engine_join = thread::Builder::new()
@@ -377,6 +455,7 @@ fn main() {
                                 | EngineEvent::DeleteActionPreset(_)
                                 | EngineEvent::ImportConfigBackup(_)
                                 | EngineEvent::UpdateGameKeyDelay(_)
+                                | EngineEvent::SetSwitchOnHoverAll(_)
                                 | EngineEvent::ReloadConfig
                                 | EngineEvent::ToggleAutoSwitch
                                 | EngineEvent::ToggleSnapTap
@@ -400,8 +479,10 @@ fn main() {
                             &osd_slot_eng,
                             &injector_eng,
                         );
-                        if let Some(ref ctx) = *egui_ctx_eng.read() {
-                            ctx.request_repaint();
+                        if studio_visible_eng.load(Ordering::Acquire) {
+                            if let Some(ref ctx) = *egui_ctx_eng.read() {
+                                ctx.request_repaint();
+                            }
                         }
                         if !keep_running {
                             break;
@@ -430,6 +511,10 @@ fn main() {
 
     let hooks = HookController::start(hook_snapshot, tx.clone());
     let winmon = WindowMonitor::start(mon_snapshot, tx.clone());
+    let hidpp_status = Arc::new(RwLock::new(HidppStatus::default()));
+    let mut hidpp = start_hidpp_daemon(tx.clone(), hidpp_status, true);
+    let hidpp_host_mode = hidpp.host_mode_flag();
+    let hidpp_cmd_tx = hidpp.command_sender();
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("My Mouse My Choice")
@@ -452,7 +537,10 @@ fn main() {
         pending_show,
         pending_toggle_visible,
         pending_exit,
+        studio_visible,
         egui_ctx: egui_ctx_holder,
+        hidpp_host_mode,
+        hidpp_cmd_tx,
     };
 
     let _ = eframe::run_native(
@@ -462,6 +550,7 @@ fn main() {
     );
 
     // Clean shutdown of all background threads
+    hidpp.shutdown();
     hooks.stop();
     winmon.stop();
     let _ = tx.send(EngineEvent::Shutdown);
@@ -498,6 +587,7 @@ fn sync_all(
         ms.current_profile = engine.current_profile.clone();
         ms.focus_mode = engine.config.general.focus_on_hover_mode;
         ms.focus_delay_ms = engine.config.general.focus_on_hover_delay_ms;
+        ms.config.general.switch_on_hover_all = engine.config.general.switch_on_hover_all;
         if config_changed {
             ms.config = engine.config.clone();
         }

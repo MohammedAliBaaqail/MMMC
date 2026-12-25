@@ -1,7 +1,9 @@
 pub mod action_editor;
 pub mod catalog;
+pub mod icon_extract;
 pub mod modals;
 pub mod mouse_diagram;
+pub mod onboard_page;
 pub mod theme;
 
 use crate::config::{
@@ -9,6 +11,8 @@ use crate::config::{
     ProfileMeta, ShortcutId,
 };
 use crate::engine::{EngineEvent, UiSharedState};
+use crate::hidpp::{HidppCommand, HidppStatus};
+use onboard_page::OnboardPageState;
 use action_editor::{ActionEditorState, EditorOutcome};
 use catalog::CATALOG_CATEGORIES;
 use crossbeam_channel::Sender;
@@ -43,7 +47,10 @@ pub struct StudioSharedHandles {
     pub pending_show: Arc<AtomicBool>,
     pub pending_toggle_visible: Arc<AtomicBool>,
     pub pending_exit: Arc<AtomicBool>,
+    pub studio_visible: Arc<AtomicBool>,
     pub egui_ctx: Arc<RwLock<Option<egui::Context>>>,
+    pub hidpp_host_mode: Arc<AtomicBool>,
+    pub hidpp_cmd_tx: Sender<HidppCommand>,
 }
 
 #[derive(Default)]
@@ -171,6 +178,9 @@ pub struct StudioApp {
     settings_modal: Option<SettingsModal>,
     backup_modal: Option<BackupModal>,
     vk_injector_modal: Option<VirtualKeyInjectorModal>,
+    onboard_state: OnboardPageState,
+    profile_ctx_menu: Option<(String, Pos2, bool)>,
+    copied_profile_mappings: Option<(String, Vec<(String, crate::config::ButtonMapping)>)>,
     show_activity_log: bool,
     activity_filter: String,
 
@@ -205,6 +215,7 @@ impl StudioApp {
         sidebar_open_sections.insert("Text Blocks".to_string(), true);
         sidebar_open_sections.insert("Mouse Clicks & Actions".to_string(), true);
 
+        let initial_visible = shared.studio_visible.load(Ordering::Acquire);
         Self {
             shared,
             cached_revision: rev,
@@ -230,10 +241,13 @@ impl StudioApp {
             settings_modal: None,
             backup_modal: None,
             vk_injector_modal: None,
+            onboard_state: OnboardPageState::default(),
+            profile_ctx_menu: None,
+            copied_profile_mappings: None,
             show_activity_log: false,
             activity_filter: String::new(),
             always_on_top: false,
-            window_visible: true,
+            window_visible: initial_visible,
             last_focused: false,
             last_recording_sent: false,
             force_quit: false,
@@ -383,8 +397,34 @@ impl StudioApp {
                         self.send(EngineEvent::ToggleMasterSuspension);
                     }
 
-                    // Hardware Offline pill (opens Onboard Memory Setup / Virtual Key Injector)
-                    if render_hardware_pill(ui, "Hardware Offline")
+                    // Live Logitech HID++ Hardware pill (or Hardware Offline when disconnected)
+                    let hidpp_status = self.shared.ui_state.read().hidpp_status.clone();
+                    let pill_resp = render_hardware_pill(ui, &hidpp_status);
+                    if hidpp_status.connected {
+                        let mode_txt = if hidpp_status.host_mode {
+                            "Native Host Mode ON (RAM-only, no F13-F20 needed)"
+                        } else {
+                            "Spy Active (Onboard Mode) — click to toggle Native Host Mode"
+                        };
+                        let pill_resp = pill_resp.on_hover_text(format!(
+                            "{} — {}\nLeft-click: Toggle Native Host Mode\nRight-click: Open Onboard Memory Setup",
+                            hidpp_status.device_name, mode_txt
+                        ));
+                        if pill_resp.clicked() && hidpp_status.has_onboard_profiles {
+                            let next = !self.shared.hidpp_host_mode.load(Ordering::Acquire);
+                            self.shared.hidpp_host_mode.store(next, Ordering::Release);
+                            self.push_local_toast(
+                                if next {
+                                    "Switching to Native Host Mode"
+                                } else {
+                                    "Restoring Onboard Mode"
+                                },
+                                format!("{} (RAM-only, safe on exit)", hidpp_status.device_name),
+                            );
+                        } else if pill_resp.secondary_clicked() {
+                            self.vk_injector_modal = Some(VirtualKeyInjectorModal::open());
+                        }
+                    } else if pill_resp
                         .on_hover_text("Open Onboard Memory Setup & Virtual Key Injector")
                         .clicked()
                     {
@@ -514,6 +554,10 @@ impl StudioApp {
                                                     .cached_config
                                                     .settings
                                                     .mute_when_focused,
+                                                pause_gpu_when_unfocused: self
+                                                    .cached_config
+                                                    .settings
+                                                    .pause_gpu_when_unfocused,
                                                 snap_tap_enabled: self
                                                     .cached_config
                                                     .settings
@@ -576,6 +620,10 @@ impl StudioApp {
                                                     .settings
                                                     .notification_mode,
                                                 mute_when_focused: !mute_on,
+                                                pause_gpu_when_unfocused: self
+                                                    .cached_config
+                                                    .settings
+                                                    .pause_gpu_when_unfocused,
                                                 snap_tap_enabled: self
                                                     .cached_config
                                                     .settings
@@ -748,6 +796,12 @@ impl StudioApp {
                     );
                     if desk_resp.clicked() {
                         self.send(EngineEvent::SelectProfile(desktop_name.clone()));
+                    }
+                    if desk_resp.secondary_clicked() {
+                        let pos = ctx
+                            .pointer_latest_pos()
+                            .unwrap_or(desk_rect.left_bottom());
+                        self.profile_ctx_menu = Some((desktop_name.clone(), pos, true));
                     }
 
                     // Vertical separator
@@ -967,7 +1021,11 @@ impl StudioApp {
                         );
 
                         if resp.clicked() {
-                            self.send(EngineEvent::SelectProfile(prof));
+                            self.send(EngineEvent::SelectProfile(prof.clone()));
+                        }
+                        if resp.secondary_clicked() {
+                            let pos = ctx.pointer_latest_pos().unwrap_or(rect.left_bottom());
+                            self.profile_ctx_menu = Some((prof.clone(), pos, true));
                         }
                     }
 
@@ -1313,13 +1371,19 @@ impl eframe::App for StudioApp {
         }
         if self.shared.pending_show.swap(false, Ordering::AcqRel) {
             self.window_visible = true;
+            self.shared.studio_visible.store(true, Ordering::Release);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         if self.shared.pending_toggle_visible.swap(false, Ordering::AcqRel) {
             self.window_visible = !self.window_visible;
+            self.shared
+                .studio_visible
+                .store(self.window_visible, Ordering::Release);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(self.window_visible));
             if self.window_visible {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
         }
@@ -1328,9 +1392,30 @@ impl eframe::App for StudioApp {
         if ctx.input(|i| i.viewport().close_requested()) && !self.force_quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.window_visible = false;
+            self.shared.studio_visible.store(false, Ordering::Release);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.last_focused = false;
             self.send(EngineEvent::SetStudioFocused(false));
+            self.last_recording_sent = false;
             self.send(EngineEvent::SetStudioRecording(false));
+            return;
+        }
+
+        // Pause all UI layout/rendering and stop repaint scheduling while minimized or hidden
+        let is_minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+        let is_visible_now = self.window_visible && !is_minimized;
+        self.shared
+            .studio_visible
+            .store(is_visible_now, Ordering::Release);
+        if !is_visible_now {
+            if self.last_focused {
+                self.last_focused = false;
+                self.send(EngineEvent::SetStudioFocused(false));
+            }
+            if self.last_recording_sent {
+                self.last_recording_sent = false;
+                self.send(EngineEvent::SetStudioRecording(false));
+            }
             return;
         }
 
@@ -1411,6 +1496,12 @@ impl eframe::App for StudioApp {
             self.send(EngineEvent::SetStudioRecording(now_recording));
         }
 
+        let pause_unfocused = self.cached_config.settings.pause_gpu_when_unfocused;
+        let should_repaint = is_visible_now && (focused || !pause_unfocused || now_recording);
+        self.shared
+            .studio_visible
+            .store(should_repaint, Ordering::Release);
+
         // ── FULL-WINDOW BUTTON STUDIO TAKEOVER (matches Screenshot 4) ──
         if let Some(mut editor) = self.action_editor.take() {
             match editor.render_full_window(ctx) {
@@ -1443,7 +1534,9 @@ impl eframe::App for StudioApp {
                     self.push_local_toast("Saved & Applied", format!("{disp} -> {lbl}"));
                 }
             }
-            ctx.request_repaint_after(Duration::from_millis(if now_recording { 16 } else { 50 }));
+            if should_repaint {
+                ctx.request_repaint_after(Duration::from_millis(if now_recording { 16 } else { 50 }));
+            }
             return;
         }
 
@@ -1484,6 +1577,26 @@ impl eframe::App for StudioApp {
                     });
                 });
         }
+
+        // 3. Dedicated Onboard Memory Page (when mouse connected & NATIVE mode is OFF)
+        let hidpp_snap = self.shared.ui_state.read().hidpp_status.clone();
+        let show_onboard_page =
+            hidpp_snap.connected && hidpp_snap.has_onboard_profiles && !hidpp_snap.host_mode;
+        if show_onboard_page {
+            let pressed = self.shared.ui_state.read().pressed_buttons.clone();
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(BG_ROOT))
+                .show(ctx, |ui| {
+                    onboard_page::render_onboard_page(
+                        ui,
+                        &mut self.onboard_state,
+                        &hidpp_snap,
+                        &pressed,
+                        &self.shared.hidpp_cmd_tx,
+                        &self.shared.hidpp_host_mode,
+                    );
+                });
+        } else {
 
         // 3. Profile Strip Bar
         self.render_profile_strip(ctx, &current_profile);
@@ -1631,6 +1744,7 @@ impl eframe::App for StudioApp {
 
                 // Interactive Mouse Diagram
                 let is_dragging = self.dragging_command.is_some();
+                let hidpp_host_mode = self.shared.ui_state.read().hidpp_status.host_mode;
                 let diag_out = render_mouse_diagram(
                     ui,
                     &self.cached_config,
@@ -1645,6 +1759,7 @@ impl eframe::App for StudioApp {
                     &mut self.calib_draft,
                     &self.texture_cache,
                     is_dragging,
+                    hidpp_host_mode,
                 );
                 stage_rect_for_overlays = diag_out.stage_rect;
 
@@ -1833,6 +1948,161 @@ impl eframe::App for StudioApp {
             }
         }
 
+        }
+
+        // 6. Profile Right-Click Context Menu (matches Web UI)
+        if let Some((ctx_prof, menu_pos, just_opened)) = self.profile_ctx_menu.clone() {
+            let is_default = ctx_prof.eq_ignore_ascii_case("Desktop")
+                || self
+                    .cached_config
+                    .profile_metadata
+                    .get(&ctx_prof)
+                    .map(|m| m.is_default)
+                    .unwrap_or(false);
+            let is_locked = self.cached_config.locked_profile.eq_ignore_ascii_case(&ctx_prof);
+            let has_copy = self.copied_profile_mappings.is_some();
+
+            let mut close_menu = false;
+            let area_resp = egui::Area::new(egui::Id::new("profile_ctx_menu_area"))
+                .fixed_pos(menu_pos)
+                .order(egui::Order::Tooltip)
+                .show(ctx, |ui| {
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgb(0x13, 0x19, 0x26))
+                        .stroke(Stroke::new(1.0_f32, BORDER_BRIGHT))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(egui::Margin::symmetric(6, 6))
+                        .show(ui, |ui| {
+                            ui.set_min_width(184.0);
+                            ui.label(
+                                RichText::new(&ctx_prof)
+                                    .monospace()
+                                    .size(9.5)
+                                    .strong()
+                                    .color(ACCENT_CYAN),
+                            );
+                            ui.separator();
+
+                            let menu_btn = |ui: &mut egui::Ui, label: &str, col: Color32, enabled: bool| {
+                                ui.add_enabled(
+                                    enabled,
+                                    egui::Button::new(
+                                        RichText::new(label).size(11.0).color(if enabled {
+                                            col
+                                        } else {
+                                            TEXT_MUTED
+                                        }),
+                                    )
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::NONE)
+                                    .min_size(Vec2::new(172.0, 26.0)),
+                                )
+                            };
+
+                            if menu_btn(ui, "Copy Mappings", TEXT_PRIMARY, true).clicked() {
+                                let copied: Vec<(String, crate::config::ButtonMapping)> = self
+                                    .cached_config
+                                    .button_layouts
+                                    .iter()
+                                    .map(|b| {
+                                        (
+                                            b.id.clone(),
+                                            self.cached_config
+                                                .get_button_mapping(&ctx_prof, &b.id)
+                                                .clone(),
+                                        )
+                                    })
+                                    .collect();
+                                self.copied_profile_mappings = Some((ctx_prof.clone(), copied));
+                                self.push_local_toast(
+                                    "Mappings Copied",
+                                    format!("Copied all button mappings from {ctx_prof}"),
+                                );
+                                close_menu = true;
+                            }
+
+                            let paste_lbl = if let Some((ref src, _)) = self.copied_profile_mappings {
+                                format!("Paste from {src}")
+                            } else {
+                                "Paste Mappings".to_string()
+                            };
+                            if menu_btn(ui, &paste_lbl, TEXT_PRIMARY, has_copy).clicked() {
+                                if let Some((_, ref items)) = self.copied_profile_mappings.clone() {
+                                    for (btn_id, mapping) in items {
+                                        self.send(EngineEvent::SaveButtonLayer {
+                                            profile: ctx_prof.clone(),
+                                            btn_id: btn_id.clone(),
+                                            layer: Layer::Normal,
+                                            action: mapping.normal.clone(),
+                                        });
+                                        self.send(EngineEvent::SaveButtonLayer {
+                                            profile: ctx_prof.clone(),
+                                            btn_id: btn_id.clone(),
+                                            layer: Layer::GShift,
+                                            action: mapping.gshift.clone(),
+                                        });
+                                        self.send(EngineEvent::SaveButtonLayer {
+                                            profile: ctx_prof.clone(),
+                                            btn_id: btn_id.clone(),
+                                            layer: Layer::GShift2,
+                                            action: mapping.gshift2.clone(),
+                                        });
+                                    }
+                                    self.push_local_toast(
+                                        "Mappings Pasted",
+                                        format!("Applied copied mappings to {ctx_prof}"),
+                                    );
+                                }
+                                close_menu = true;
+                            }
+
+                            if menu_btn(ui, "Edit Profile", TEXT_PRIMARY, true).clicked() {
+                                let meta = self
+                                    .cached_config
+                                    .profile_metadata
+                                    .get(&ctx_prof)
+                                    .cloned()
+                                    .unwrap_or_default();
+                                self.profile_modal = Some(ProfileModal::edit(&ctx_prof, &meta));
+                                close_menu = true;
+                            }
+
+                            let lock_lbl = if is_locked {
+                                "Unlock Profile"
+                            } else {
+                                "Lock Profile"
+                            };
+                            if menu_btn(ui, lock_lbl, ACCENT_AMBER, true).clicked() {
+                                let next = if is_locked {
+                                    String::new()
+                                } else {
+                                    ctx_prof.clone()
+                                };
+                                self.send(EngineEvent::SetLockedProfile(next));
+                                close_menu = true;
+                            }
+
+                            if !is_default {
+                                ui.separator();
+                                if menu_btn(ui, "Delete Profile", STATUS_DANGER, true).clicked() {
+                                    self.send(EngineEvent::DeleteProfile(ctx_prof.clone()));
+                                    close_menu = true;
+                                }
+                            }
+                        });
+                });
+            let outside_click = !just_opened
+                && (ctx.input(|i| i.key_pressed(egui::Key::Escape))
+                    || (ctx.input(|i| i.pointer.any_click())
+                        && !area_resp.response.contains_pointer()));
+            if close_menu || outside_click {
+                self.profile_ctx_menu = None;
+            } else if just_opened {
+                self.profile_ctx_menu = Some((ctx_prof, menu_pos, false));
+                ctx.request_repaint();
+            }
+        }
+
         // 6. Floating Modals
         if let Some(mut modal) = self.hw_modal.take() {
             let (keep, ev) = modal.render(ctx, &self.cached_config);
@@ -1845,7 +2115,7 @@ impl eframe::App for StudioApp {
         }
 
         if let Some(mut modal) = self.profile_modal.take() {
-            let (keep, evs) = modal.render(ctx);
+            let (keep, evs) = modal.render_full_page(ctx, self.shared.asset_root.as_deref());
             for e in evs {
                 self.send(e);
             }
@@ -1867,6 +2137,10 @@ impl eframe::App for StudioApp {
                 }
                 SettingsAction::OpenVirtualKeyInjector => {
                     self.vk_injector_modal = Some(VirtualKeyInjectorModal::open());
+                }
+                SettingsAction::OpenBackup => {
+                    self.backup_modal =
+                        Some(BackupModal::open_from(self.shared.asset_root.as_deref()));
                 }
             }
             if keep {
@@ -1913,9 +2187,11 @@ impl eframe::App for StudioApp {
             || button_flash_at
                 .values()
                 .any(|t| t.elapsed() < Duration::from_millis(90));
-        ctx.request_repaint_after(Duration::from_millis(
-            if now_recording || is_drag || has_live_press { 16 } else { 50 },
-        ));
+        if should_repaint {
+            ctx.request_repaint_after(Duration::from_millis(
+                if now_recording || is_drag || has_live_press { 16 } else { 50 },
+            ));
+        }
     }
 }
 
@@ -1989,32 +2265,74 @@ fn render_status_pill(ui: &mut egui::Ui, color: Color32, text: &str) -> egui::Re
     resp
 }
 
-fn render_hardware_pill(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    let g = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(10.5), TEXT_SECONDARY);
-    let w = 42.0 + g.size().x;
+fn render_hardware_pill(ui: &mut egui::Ui, status: &HidppStatus) -> egui::Response {
+    let text = status.pill_label();
+    let text_color = if status.connected {
+        if status.host_mode {
+            ACCENT_CYAN
+        } else {
+            TEXT_PRIMARY
+        }
+    } else {
+        TEXT_SECONDARY
+    };
+    let dot_color = if status.connected {
+        if status.host_mode {
+            ACCENT_CYAN
+        } else {
+            STATUS_ACTIVE
+        }
+    } else {
+        TEXT_MUTED
+    };
+    let border_col = if status.connected {
+        with_alpha(dot_color, 130)
+    } else {
+        BORDER_SUBTLE
+    };
+    let bg_col = if status.connected {
+        with_alpha(dot_color, 20)
+    } else {
+        Color32::from_rgb(0x14, 0x18, 0x26)
+    };
+    let g = ui
+        .painter()
+        .layout_no_wrap(text, FontId::proportional(10.5), text_color);
+    let w = 44.0 + g.size().x;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
     let p = ui.painter();
     p.rect_filled(
         rect,
         CornerRadius::same(15),
-        if resp.hovered() { BG_CARD_HOVER } else { Color32::from_rgb(0x14, 0x18, 0x26) },
+        if resp.hovered() {
+            BG_CARD_HOVER
+        } else {
+            bg_col
+        },
     );
     p.rect_stroke(
         rect,
         CornerRadius::same(15),
-        Stroke::new(1.0_f32, if resp.hovered() { BORDER_BRIGHT } else { BORDER_SUBTLE }),
+        Stroke::new(
+            1.0_f32,
+            if resp.hovered() {
+                BORDER_BRIGHT
+            } else {
+                border_col
+            },
+        ),
         StrokeKind::Inside,
     );
-    p.circle_filled(Pos2::new(rect.left() + 12.0, rect.center().y), 3.0, TEXT_MUTED);
+    p.circle_filled(Pos2::new(rect.left() + 12.0, rect.center().y), 3.0, dot_color);
     draw_cpu_icon(
         p,
         Rect::from_center_size(Pos2::new(rect.left() + 25.0, rect.center().y), Vec2::splat(11.0)),
-        TEXT_SECONDARY,
+        text_color,
     );
     p.galley(
         Pos2::new(rect.left() + 34.0, rect.center().y - g.size().y * 0.5),
         g,
-        TEXT_SECONDARY,
+        text_color,
     );
     resp
 }

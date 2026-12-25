@@ -1,6 +1,7 @@
 use crossbeam_channel::{unbounded, Sender};
 use mmmc_core::config::{AppConfig, GlobalShortcutsConfig};
 use mmmc_core::engine::{EngineCallbacks, EngineEvent, ProfileEngine};
+use mmmc_core::hidpp::{start_hidpp_daemon, HidppStatus};
 use mmmc_core::hooks::HookController;
 use mmmc_core::injector::HybridInjector;
 use mmmc_core::osd::{OsdHandle, OsdWindow};
@@ -23,6 +24,9 @@ use windows::Win32::System::Threading::{
     ProcessPowerThrottling, HIGH_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
     PROCESS_POWER_THROTTLING_STATE,
+};
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
@@ -181,6 +185,7 @@ fn print_config_summary(cfg: &AppConfig) {
 
 fn apply_process_hardening() {
     unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = timeBeginPeriod(1);
         let hproc = GetCurrentProcess();
         let _ = SetPriorityClass(hproc, HIGH_PRIORITY_CLASS);
@@ -332,6 +337,8 @@ fn main() {
     // Start dedicated low-level input hooks & event-driven window monitor
     let hooks = HookController::start(hook_snapshot, tx.clone());
     let winmon = WindowMonitor::start(mon_snapshot, tx.clone());
+    let hidpp_status = Arc::new(RwLock::new(HidppStatus::default()));
+    let mut hidpp = start_hidpp_daemon(tx.clone(), hidpp_status, true);
 
     // Hidden message window hosting the system tray icon
     let tray_hwnd = create_tray_host_window().expect("failed to create tray window");
@@ -372,6 +379,7 @@ fn main() {
     UI_CTX.with(|cell| {
         let _ = cell.borrow_mut().take();
     });
+    hidpp.shutdown();
     hooks.stop();
     winmon.stop();
     let _ = tx.send(EngineEvent::Shutdown);
@@ -399,6 +407,7 @@ fn sync_snapshots(
         ms.current_profile = engine.current_profile.clone();
         ms.focus_mode = engine.config.general.focus_on_hover_mode;
         ms.focus_delay_ms = engine.config.general.focus_on_hover_delay_ms;
+        ms.config.general.switch_on_hover_all = engine.config.general.switch_on_hover_all;
         ms.config = engine.config.clone();
     }
     {
