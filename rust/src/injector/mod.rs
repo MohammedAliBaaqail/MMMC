@@ -27,6 +27,7 @@ pub trait InputInjector: Send + Sync {
     fn is_key_physically_down(&self, target: KeyTarget) -> bool;
     fn is_key_logically_down(&self, target: KeyTarget) -> bool;
     fn beep(&self, freq_hz: u32, duration_ms: u32);
+    fn speak(&self, _text: &str) {}
 }
 
 pub struct HybridInjector {
@@ -117,5 +118,9 @@ impl InputInjector for HybridInjector {
 
     fn beep(&self, freq_hz: u32, duration_ms: u32) {
         self.send_input.beep(freq_hz, duration_ms);
+    }
+
+    fn speak(&self, text: &str) {
+        crate::voice::speak(text);
     }
 }

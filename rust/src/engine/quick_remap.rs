@@ -178,7 +178,7 @@ impl QuickRemap {
                             self.target_layer = shift_layer;
                             self.timeout_at = Some(now + Self::TIMEOUT);
                             if self.sound_enabled {
-                                injector.beep(1200, 60);
+                                injector.speak("B-Shift");
                             }
                             return QuickRemapOutcome::ShiftEngage {
                                 btn_id,
@@ -219,7 +219,7 @@ impl QuickRemap {
                 // Guard: LeftClick/RightClick cannot be remapped on Normal layer
                 if matches!(btn_id.as_str(), "LeftClick" | "RightClick") && target_layer == Layer::Normal {
                     if self.sound_enabled {
-                        injector.beep(650, 100);
+                        injector.speak("Hold B-Shift first");
                     }
                     self.reset();
                     return QuickRemapOutcome::Cancelled {
@@ -508,31 +508,25 @@ impl QuickRemap {
 
     fn play_step1(&self, injector: &dyn InputInjector) {
         if self.sound_enabled {
-            injector.beep(750, 70);
-            std::thread::sleep(Duration::from_millis(30));
-            injector.beep(1100, 90);
+            injector.speak("Press mouse button");
         }
     }
 
     fn play_step2(&self, injector: &dyn InputInjector) {
         if self.sound_enabled {
-            injector.beep(950, 110);
+            injector.speak("Press key");
         }
     }
 
     fn play_step3(&self, injector: &dyn InputInjector) {
         if self.sound_enabled {
-            injector.beep(1200, 70);
-            std::thread::sleep(Duration::from_millis(30));
-            injector.beep(1500, 110);
+            injector.speak("Saved");
         }
     }
 
     fn play_cancel(&self, injector: &dyn InputInjector) {
         if self.sound_enabled {
-            injector.beep(600, 80);
-            std::thread::sleep(Duration::from_millis(30));
-            injector.beep(450, 100);
+            injector.speak("Cancelled");
         }
     }
 }
