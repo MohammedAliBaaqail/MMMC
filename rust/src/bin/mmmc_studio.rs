@@ -136,11 +136,6 @@ impl EngineCallbacks for StudioCallbacks {
     }
 
     fn on_toggle_studio(&self) {
-        self.pending_toggle_visible.store(true, Ordering::Release);
-        if let Some(ref ctx) = *self.egui_ctx.read() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            ctx.request_repaint();
         let currently_visible = self.studio_visible.load(Ordering::Acquire);
         if currently_visible {
             mmmc_core::voice::speak("Studio hidden");
