@@ -1,6 +1,6 @@
 use crate::hidpp::{
     decode_onboard_button_4b, HidppCommand, HidppStatus, OnboardProfileSnapshot,
-    ONBOARD_BUTTON_LABELS, ONBOARD_PRESETS,
+    ONBOARD_BUTTON_LABELS, ONBOARD_DEFAULT_BUTTONS, ONBOARD_PRESET_GROUPS,
 };
 use crate::ui::theme::{
     with_alpha, ACCENT_AMBER, ACCENT_CYAN, BG_CARD, BG_CARD_HOVER, BG_HEADER, BG_ROOT,
@@ -20,6 +20,7 @@ pub struct OnboardPageState {
     pub draft: Option<OnboardProfileSnapshot>,
     pub draft_slot: Option<u8>,
     pub dirty: bool,
+    pub key_search: String,
 }
 
 impl OnboardPageState {
@@ -211,6 +212,41 @@ pub fn render_onboard_page(
                     {
                         state.draft = status.onboard_profile.clone();
                         state.dirty = false;
+                    }
+
+                    let has_draft = state.draft.is_some();
+                    if ui
+                        .add_enabled(
+                            has_draft,
+                            egui::Button::new(
+                                RichText::new("RESET DEFAULTS")
+                                    .font(FontId::proportional(11.0))
+                                    .color(if has_draft { ACCENT_AMBER } else { TEXT_MUTED }),
+                            )
+                            .fill(if has_draft {
+                                with_alpha(ACCENT_AMBER, 22)
+                            } else {
+                                BG_CARD
+                            })
+                            .stroke(Stroke::new(
+                                1.0_f32,
+                                if has_draft {
+                                    with_alpha(ACCENT_AMBER, 130)
+                                } else {
+                                    BORDER_SUBTLE
+                                },
+                            ))
+                            .corner_radius(CornerRadius::same(6)),
+                        )
+                        .on_hover_text(
+                            "Reset all 11 buttons to G502 X factory defaults (click SAVE TO MOUSE to apply)",
+                        )
+                        .clicked()
+                    {
+                        if let Some(ref mut draft) = state.draft {
+                            draft.buttons = ONBOARD_DEFAULT_BUTTONS;
+                            state.dirty = true;
+                        }
                     }
                 });
             });
@@ -499,24 +535,66 @@ pub fn render_onboard_page(
                                         } else {
                                             let combo_id = format!("onboard_btn_{i}");
                                             let mut next_bytes = cur_bytes;
+                                            let search_lc = state.key_search.trim().to_ascii_lowercase();
                                             let resp = ComboBox::from_id_salt(combo_id)
                                                 .width(260.0)
+                                                .height(420.0)
                                                 .selected_text(
                                                     RichText::new(&cur_label)
                                                         .font(FontId::proportional(11.5))
                                                         .color(label_color),
                                                 )
                                                 .show_ui(ui, |ui| {
-                                                    for &(preset_name, preset_bytes) in
-                                                        ONBOARD_PRESETS
-                                                    {
-                                                        let selected = preset_bytes == cur_bytes;
-                                                        if ui
-                                                            .selectable_label(selected, preset_name)
-                                                            .clicked()
-                                                        {
-                                                            next_bytes = preset_bytes;
+                                                    ui.add(
+                                                        egui::TextEdit::singleline(
+                                                            &mut state.key_search,
+                                                        )
+                                                        .hint_text("Search keys (e.g. F13, Ctrl, Home)...")
+                                                        .desired_width(236.0),
+                                                    );
+                                                    ui.separator();
+                                                    let mut any_match = false;
+                                                    for &(group_name, items) in ONBOARD_PRESET_GROUPS {
+                                                        let matching: Vec<_> = items
+                                                            .iter()
+                                                            .filter(|(name, _)| {
+                                                                search_lc.is_empty()
+                                                                    || name
+                                                                        .to_ascii_lowercase()
+                                                                        .contains(&search_lc)
+                                                                    || group_name
+                                                                        .to_ascii_lowercase()
+                                                                        .contains(&search_lc)
+                                                            })
+                                                            .collect();
+                                                        if matching.is_empty() {
+                                                            continue;
                                                         }
+                                                        any_match = true;
+                                                        ui.add_space(4.0);
+                                                        ui.label(
+                                                            RichText::new(group_name)
+                                                                .font(FontId::monospace(9.5))
+                                                                .color(ACCENT_CYAN)
+                                                                .strong(),
+                                                        );
+                                                        for &(preset_name, preset_bytes) in matching {
+                                                            let selected = preset_bytes == cur_bytes;
+                                                            if ui
+                                                                .selectable_label(selected, preset_name)
+                                                                .clicked()
+                                                            {
+                                                                next_bytes = preset_bytes;
+                                                                state.key_search.clear();
+                                                            }
+                                                        }
+                                                    }
+                                                    if !any_match {
+                                                        ui.label(
+                                                            RichText::new("No matching keys")
+                                                                .font(FontId::proportional(11.0))
+                                                                .color(TEXT_MUTED),
+                                                        );
                                                     }
                                                 });
                                             let _ = resp;

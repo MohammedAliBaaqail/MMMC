@@ -1080,6 +1080,7 @@ pub enum SettingsAction {
     StartCalibration,
     OpenVirtualKeyInjector,
     OpenBackup,
+    OpenVendorHidPage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1492,6 +1493,25 @@ impl SettingsModal {
                                                     .clicked()
                                                 {
                                                     action = SettingsAction::OpenVirtualKeyInjector;
+                                                    close_inside = true;
+                                                }
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new(
+                                                                "Native Vendor HID Reader",
+                                                            )
+                                                            .color(STATUS_ACTIVE),
+                                                        )
+                                                        .fill(with_alpha(STATUS_ACTIVE, 20))
+                                                        .stroke(Stroke::new(
+                                                            1.0_f32,
+                                                            with_alpha(STATUS_ACTIVE, 120),
+                                                        )),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    action = SettingsAction::OpenVendorHidPage;
                                                     close_inside = true;
                                                 }
                                             },

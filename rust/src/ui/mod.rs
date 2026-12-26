@@ -5,6 +5,7 @@ pub mod modals;
 pub mod mouse_diagram;
 pub mod onboard_page;
 pub mod theme;
+pub mod vendor_hid_page;
 
 use crate::config::{
     ActionDef, ActionType, AppConfig, GlobalShortcutsConfig, Layer, NotificationMode, PlayType,
@@ -13,6 +14,7 @@ use crate::config::{
 use crate::engine::{EngineEvent, UiSharedState};
 use crate::hidpp::{HidppCommand, HidppStatus};
 use onboard_page::OnboardPageState;
+use vendor_hid_page::VendorHidPageState;
 use action_editor::{ActionEditorState, EditorOutcome};
 use catalog::CATALOG_CATEGORIES;
 use crossbeam_channel::Sender;
@@ -179,6 +181,8 @@ pub struct StudioApp {
     backup_modal: Option<BackupModal>,
     vk_injector_modal: Option<VirtualKeyInjectorModal>,
     onboard_state: OnboardPageState,
+    show_vendor_hid_page: bool,
+    vendor_hid_state: VendorHidPageState,
     profile_ctx_menu: Option<(String, Pos2, bool)>,
     copied_profile_mappings: Option<(String, Vec<(String, crate::config::ButtonMapping)>)>,
     show_activity_log: bool,
@@ -242,6 +246,8 @@ impl StudioApp {
             backup_modal: None,
             vk_injector_modal: None,
             onboard_state: OnboardPageState::default(),
+            show_vendor_hid_page: false,
+            vendor_hid_state: VendorHidPageState::default(),
             profile_ctx_menu: None,
             copied_profile_mappings: None,
             show_activity_log: false,
@@ -429,6 +435,35 @@ impl StudioApp {
                         .clicked()
                     {
                         self.vk_injector_modal = Some(VirtualKeyInjectorModal::open());
+                    }
+
+                    if render_header_btn(
+                        ui,
+                        "Vendor HID",
+                        if self.show_vendor_hid_page {
+                            with_alpha(ACCENT_CYAN, 28)
+                        } else {
+                            BG_CARD
+                        },
+                        if self.show_vendor_hid_page {
+                            ACCENT_CYAN
+                        } else {
+                            BORDER_SUBTLE
+                        },
+                        if self.show_vendor_hid_page {
+                            ACCENT_CYAN
+                        } else {
+                            TEXT_PRIMARY
+                        },
+                        32.0,
+                        Some(draw_cpu_icon),
+                    )
+                    .on_hover_text(
+                        "Open Native Vendor HID Reader — sniff & map custom buttons from any mouse",
+                    )
+                    .clicked()
+                    {
+                        self.show_vendor_hid_page = !self.show_vendor_hid_page;
                     }
 
                     if rapid_fire {
@@ -1578,11 +1613,26 @@ impl eframe::App for StudioApp {
                 });
         }
 
-        // 3. Dedicated Onboard Memory Page (when mouse connected & NATIVE mode is OFF)
+        // 3. Dedicated Native Vendor HID Page or Onboard Memory Page
         let hidpp_snap = self.shared.ui_state.read().hidpp_status.clone();
         let show_onboard_page =
             hidpp_snap.connected && hidpp_snap.has_onboard_profiles && !hidpp_snap.host_mode;
-        if show_onboard_page {
+        if self.show_vendor_hid_page {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(BG_ROOT))
+                .show(ctx, |ui| {
+                    if vendor_hid_page::render_vendor_hid_page(
+                        ui,
+                        ctx,
+                        &mut self.vendor_hid_state,
+                        &self.cached_config,
+                        self.shared.asset_root.as_deref(),
+                        &self.shared.tx,
+                    ) {
+                        self.show_vendor_hid_page = false;
+                    }
+                });
+        } else if show_onboard_page {
             let pressed = self.shared.ui_state.read().pressed_buttons.clone();
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(BG_ROOT))
@@ -2141,6 +2191,9 @@ impl eframe::App for StudioApp {
                 SettingsAction::OpenBackup => {
                     self.backup_modal =
                         Some(BackupModal::open_from(self.shared.asset_root.as_deref()));
+                }
+                SettingsAction::OpenVendorHidPage => {
+                    self.show_vendor_hid_page = true;
                 }
             }
             if keep {
