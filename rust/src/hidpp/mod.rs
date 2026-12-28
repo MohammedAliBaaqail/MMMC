@@ -3,7 +3,10 @@ pub mod daemon;
 use hidapi::{HidApi, HidDevice};
 use std::time::{Duration, Instant};
 
-pub use daemon::{start_hidpp_daemon, HidppCommand, HidppDaemonHandle, HidppStatus};
+pub use daemon::{
+    start_hidpp_daemon, start_hidpp_daemon_with_resync, HidppCommand, HidppDaemonHandle,
+    HidppStatus,
+};
 
 pub const LOGITECH_VID: u16 = 0x046D;
 pub const HIDPP_USAGE_PAGE: u16 = 0xFF00;

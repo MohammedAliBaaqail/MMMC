@@ -1536,6 +1536,46 @@ impl AppConfig {
         self.ini.save(&self.config_path)
     }
 
+    /// Reset all button hardware keys to their native defaults instead of F13–F24.
+    pub fn reset_hardware_keys_to_defaults(&mut self) -> io::Result<()> {
+        self.button_to_hw_key.clear();
+        self.hw_key_to_button.clear();
+
+        let mut defaults: Vec<(&str, &str)> = vec![
+            ("LeftClick", "LeftClick"),
+            ("RightClick", "RightClick"),
+        ];
+        defaults.extend_from_slice(DEFAULT_HARDWARE_FKEYS);
+
+        // Clear Key= on all known buttons first
+        for layout in &mut self.button_layouts {
+            layout.hw_key.clear();
+            self.ini.set(&format!("Button_{}", layout.id), "Key", "");
+        }
+
+        // Apply native defaults
+        for (btn_id, def_key) in defaults {
+            self.button_to_hw_key
+                .insert(btn_id.to_string(), def_key.to_string());
+            self.hw_key_to_button
+                .insert(def_key.to_string(), btn_id.to_string());
+            self.ini.set(&format!("Button_{btn_id}"), "Key", def_key);
+            if let Some(layout) = self.button_layouts.iter_mut().find(|b| b.id == btn_id) {
+                layout.hw_key = def_key.to_string();
+            }
+        }
+
+        // Rebuild [HardwareFKeys] cleanly
+        self.ini.delete_section("HardwareFKeys");
+        let mut pairs: Vec<(&String, &String)> = self.button_to_hw_key.iter().collect();
+        pairs.sort_by_key(|(b, _)| *b);
+        for (b, k) in pairs {
+            self.ini.set("HardwareFKeys", b, k);
+        }
+
+        self.ini.save(&self.config_path)
+    }
+
     pub fn delete_profile(&mut self, name: &str) -> io::Result<bool> {
         if name.eq_ignore_ascii_case("Desktop") {
             return Ok(false);

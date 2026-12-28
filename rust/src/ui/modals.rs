@@ -16,6 +16,27 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub const HW_KEY_OPTIONS: &[&str] = &[
     "",
+    // Default Native Mouse / Logitech Keys
+    "LeftClick",
+    "RightClick",
+    "Middle",
+    "Back",
+    "Forward",
+    "DpiShift",
+    "TiltLeft",
+    "TiltRight",
+    "ProfileCycle",
+    "DpiUp",
+    "DpiDown",
+    // Standard Windows Mouse Keys
+    "MButton",
+    "XButton1",
+    "XButton2",
+    "WheelUp",
+    "WheelDown",
+    "WheelLeft",
+    "WheelRight",
+    // Virtual F-Keys (F13–F24)
     "F13",
     "F14",
     "F15",
@@ -28,14 +49,32 @@ pub const HW_KEY_OPTIONS: &[&str] = &[
     "F22",
     "F23",
     "F24",
-    "MButton",
-    "XButton1",
-    "XButton2",
-    "WheelLeft",
-    "WheelRight",
-    "LeftClick",
-    "RightClick",
 ];
+
+fn hw_key_display_label(opt: &str) -> &'static str {
+    match opt {
+        "" => "None (Virtual / Scroll)",
+        "LeftClick" => "LeftClick (Default M1)",
+        "RightClick" => "RightClick (Default M2)",
+        "Middle" => "Middle (Default M3)",
+        "Back" => "Back (Default G4)",
+        "Forward" => "Forward (Default G5)",
+        "DpiShift" => "DpiShift (Default Sniper)",
+        "TiltLeft" => "TiltLeft (Default Tilt L)",
+        "TiltRight" => "TiltRight (Default Tilt R)",
+        "ProfileCycle" => "ProfileCycle (Default G9)",
+        "DpiUp" => "DpiUp (Default G8)",
+        "DpiDown" => "DpiDown (Default G7)",
+        "MButton" => "MButton (Mouse 3)",
+        "XButton1" => "XButton1 (Mouse 4 / Back)",
+        "XButton2" => "XButton2 (Mouse 5 / Forward)",
+        "WheelUp" => "WheelUp (Scroll Up)",
+        "WheelDown" => "WheelDown (Scroll Down)",
+        "WheelLeft" => "WheelLeft (Tilt Left)",
+        "WheelRight" => "WheelRight (Tilt Right)",
+        _ => "",
+    }
+}
 
 pub struct ButtonConfigModal {
     pub btn_id: String,
@@ -92,14 +131,18 @@ impl ButtonConfigModal {
                         ui.end_row();
 
                         ui.label(RichText::new("Hardware Key:").color(TEXT_MUTED));
-                        let display = if self.hw_key.is_empty() {
-                            "None (Virtual / Scroll)"
-                        } else {
-                            self.hw_key.as_str()
+                        let display = {
+                            let friendly = hw_key_display_label(&self.hw_key);
+                            if !friendly.is_empty() {
+                                friendly.to_string()
+                            } else {
+                                self.hw_key.clone()
+                            }
                         };
                         egui::ComboBox::from_id_salt("hw_key_combo")
                             .selected_text(display)
-                            .width(240.0)
+                            .width(260.0)
+                            .height(380.0)
                             .show_ui(ui, |ui| {
                                 for &opt in HW_KEY_OPTIONS {
                                     let owner = if opt.is_empty() {
@@ -110,12 +153,18 @@ impl ButtonConfigModal {
                                             .get(opt)
                                             .filter(|b| b.as_str() != self.btn_id)
                                     };
-                                    let text = if opt.is_empty() {
-                                        "None (Virtual / Scroll)".to_string()
-                                    } else if let Some(b) = owner {
-                                        format!("{opt}  [in use: {b} — reassign]")
+                                    let base = {
+                                        let friendly = hw_key_display_label(opt);
+                                        if !friendly.is_empty() {
+                                            friendly.to_string()
+                                        } else {
+                                            opt.to_string()
+                                        }
+                                    };
+                                    let text = if let Some(b) = owner {
+                                        format!("{base}  [in use: {b}]")
                                     } else {
-                                        opt.to_string()
+                                        base
                                     };
                                     ui.selectable_value(&mut self.hw_key, opt.to_string(), text);
                                 }
@@ -126,6 +175,24 @@ impl ButtonConfigModal {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if ui.button("Cancel").clicked() {
+                        close_inside = true;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Reset All to Defaults")
+                                    .color(ACCENT_AMBER)
+                                    .small(),
+                            )
+                            .fill(with_alpha(ACCENT_AMBER, 20))
+                            .stroke(Stroke::new(1.0_f32, with_alpha(ACCENT_AMBER, 130))),
+                        )
+                        .on_hover_text(
+                            "Reset all mouse buttons to default native keys instead of F13–F24",
+                        )
+                        .clicked()
+                    {
+                        event = Some(EngineEvent::ResetHardwareKeysToDefaults);
                         close_inside = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1513,6 +1580,29 @@ impl SettingsModal {
                                                 {
                                                     action = SettingsAction::OpenVendorHidPage;
                                                     close_inside = true;
+                                                }
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new(
+                                                                "Reset All HW Keys to Defaults",
+                                                            )
+                                                            .color(ACCENT_AMBER),
+                                                        )
+                                                        .fill(with_alpha(ACCENT_AMBER, 20))
+                                                        .stroke(Stroke::new(
+                                                            1.0_f32,
+                                                            with_alpha(ACCENT_AMBER, 120),
+                                                        )),
+                                                    )
+                                                    .on_hover_text(
+                                                        "Reset all buttons to default native keys instead of F13–F24",
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    events.push(
+                                                        EngineEvent::ResetHardwareKeysToDefaults,
+                                                    );
                                                 }
                                             },
                                         );

@@ -3,7 +3,7 @@
 use crossbeam_channel::{unbounded, Sender};
 use mmmc_core::config::AppConfig;
 use mmmc_core::engine::{EngineCallbacks, EngineEvent, ProfileEngine, UiSharedState};
-use mmmc_core::hidpp::{start_hidpp_daemon, HidppStatus};
+use mmmc_core::hidpp::{start_hidpp_daemon_with_resync, HidppStatus};
 use mmmc_core::hooks::HookController;
 use mmmc_core::injector::HybridInjector;
 use mmmc_core::osd::{OsdHandle, OsdWindow};
@@ -37,8 +37,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW,
     PostMessageW, PostQuitMessage, PostThreadMessageW, RegisterClassW, SetForegroundWindow,
     ShowWindow, TranslateMessage, MSG, SW_RESTORE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_QUIT, WM_RBUTTONUP, WNDCLASSW,
+    WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONUP,
+    WNDCLASSW,
 };
+
+const PBT_APMRESUMESUSPEND: usize = 0x0007;
+const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 
 struct TrayThreadCtx {
     tray: TrayIcon,
@@ -47,6 +51,7 @@ struct TrayThreadCtx {
     pending_show: Arc<AtomicBool>,
     pending_exit: Arc<AtomicBool>,
     egui_ctx: Arc<RwLock<Option<egui::Context>>>,
+    hidpp_resync: Arc<AtomicBool>,
 }
 
 thread_local! {
@@ -349,6 +354,8 @@ fn main() {
     let osd_handle_slot: Arc<RwLock<OsdHandle>> = Arc::new(RwLock::new(OsdHandle::noop()));
 
     // Spawn dedicated Win32 Tray + OSD thread
+    let hidpp_resync = Arc::new(AtomicBool::new(false));
+    let hidpp_resync_tray = hidpp_resync.clone();
     let tray_tid = Arc::new(AtomicU32::new(0));
     let osd_ready = Arc::new(AtomicBool::new(false));
     let tray_tid_bg = tray_tid.clone();
@@ -385,6 +392,7 @@ fn main() {
                         pending_show: pending_show_tray,
                         pending_exit: pending_exit_tray,
                         egui_ctx: egui_ctx_tray,
+                        hidpp_resync: hidpp_resync_tray,
                     });
                 });
 
@@ -457,6 +465,7 @@ fn main() {
                             EngineEvent::SaveButtonLayer { .. }
                                 | EngineEvent::ResetButtonMapping { .. }
                                 | EngineEvent::UpdateButtonConfig { .. }
+                                | EngineEvent::ResetHardwareKeysToDefaults
                                 | EngineEvent::SaveDiagramPoints(_)
                                 | EngineEvent::AddProfile { .. }
                                 | EngineEvent::DeleteProfile(_)
@@ -527,7 +536,7 @@ fn main() {
     let hooks = HookController::start(hook_snapshot, tx.clone());
     let winmon = WindowMonitor::start(mon_snapshot, tx.clone());
     let hidpp_status = Arc::new(RwLock::new(HidppStatus::default()));
-    let mut hidpp = start_hidpp_daemon(tx.clone(), hidpp_status, true);
+    let mut hidpp = start_hidpp_daemon_with_resync(tx.clone(), hidpp_status, true, hidpp_resync);
     let hidpp_host_mode = hidpp.host_mode_flag();
     let hidpp_cmd_tx = hidpp.command_sender();
 
@@ -695,6 +704,16 @@ unsafe extern "system" fn tray_wnd_proc(
                 });
             }
             LRESULT(0)
+        }
+        WM_POWERBROADCAST => {
+            if wparam.0 == PBT_APMRESUMEAUTOMATIC || wparam.0 == PBT_APMRESUMESUSPEND {
+                TRAY_CTX.with(|cell| {
+                    if let Some(ref ctx) = *cell.borrow() {
+                        ctx.hidpp_resync.store(true, Ordering::Release);
+                    }
+                });
+            }
+            LRESULT(1)
         }
         WM_DESTROY => {
             PostQuitMessage(0);
