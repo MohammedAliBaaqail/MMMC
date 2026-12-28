@@ -102,6 +102,7 @@ pub enum EngineEvent {
     SaveButtonLayer { profile: String, btn_id: String, layer: Layer, action: ActionDef },
     ResetButtonMapping { profile: String, btn_id: String },
     UpdateButtonConfig { btn_id: String, name: String, tag: String, side: String, hw_key: String },
+    ResetHardwareKeysToDefaults,
     SaveDiagramPoints(HashMap<String, (f32, f32)>),
     AddProfile { name: String, target_exe: String },
     DeleteProfile(String),
@@ -834,6 +835,21 @@ impl ProfileEngine {
                         "SYSTEM",
                         format!("Updated button {btn_id}"),
                         format!("Key: {hw_key} | Tag: {tag}"),
+                    );
+                    self.callbacks.on_state_changed();
+                }
+            }
+            EngineEvent::ResetHardwareKeysToDefaults => {
+                if self.config.reset_hardware_keys_to_defaults().is_ok() {
+                    self.push_activity(
+                        "SYSTEM",
+                        "Reset hardware keys to defaults",
+                        "All buttons switched from F-keys to native default keys",
+                    );
+                    self.notify_osd(
+                        "Hardware Keys Reset",
+                        "All buttons reset to default keys (instead of F-keys)",
+                        2500,
                     );
                     self.callbacks.on_state_changed();
                 }

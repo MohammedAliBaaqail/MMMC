@@ -457,6 +457,7 @@ fn main() {
                             EngineEvent::SaveButtonLayer { .. }
                                 | EngineEvent::ResetButtonMapping { .. }
                                 | EngineEvent::UpdateButtonConfig { .. }
+                                | EngineEvent::ResetHardwareKeysToDefaults
                                 | EngineEvent::SaveDiagramPoints(_)
                                 | EngineEvent::AddProfile { .. }
                                 | EngineEvent::DeleteProfile(_)
