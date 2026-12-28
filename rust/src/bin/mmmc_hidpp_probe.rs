@@ -1,9 +1,10 @@
 use hidapi::HidApi;
 use mmmc_core::hidpp::{
-    decode_onboard_button_4b, get_active_onboard_profile, get_feature_index, known_cid_name,
-    ping_device, probe_all_logitech, read_onboard_memory_16, set_mouse_button_spy,
-    FEAT_MOUSE_BUTTON_SPY, FEAT_ONBOARD_PROFILES, HIDPP_USAGE_PAGE, LOGITECH_VID, REPORT_ID_LONG,
-    REPORT_ID_SHORT,
+    decode_onboard_button_4b, get_active_onboard_profile, get_feature_index, get_onboard_mode,
+    get_sensor_dpi, get_sensor_dpi_list_raw, known_cid_name, ping_device, probe_all_logitech,
+    read_onboard_memory_16, set_mouse_button_spy, set_onboard_mode, set_sensor_dpi,
+    FEAT_ADJUSTABLE_DPI, FEAT_MOUSE_BUTTON_SPY, FEAT_ONBOARD_PROFILES, HIDPP_USAGE_PAGE,
+    LOGITECH_VID, REPORT_ID_LONG, REPORT_ID_SHORT,
 };
 use std::time::{Duration, Instant};
 
@@ -127,11 +128,11 @@ fn run_onboard_dump() {
                     println!("  +{off:02X}: {}", hex.join(" "));
                 }
             }
-            let sector = match active {
+            let _sector = match active {
                 Some((hi, lo)) if (hi, lo) != (0, 0) => u16::from_be_bytes([hi, lo]),
                 _ => 0x0001u16,
             };
-            for s in [sector, 0x0002u16] {
+            for s in [0x0001u16, 0x0002u16] {
                 println!("\n[Profile Sector 0x{s:04X} — bytes +00..+50 and +F0..+FF]");
                 let mut raw = Vec::new();
                 for off in (0..256u16).step_by(16) {
@@ -179,8 +180,75 @@ fn run_onboard_dump() {
     eprintln!("No live HID++ device with 0x8100 ONBOARD_PROFILES found.");
 }
 
+fn run_dpi_probe() {
+    let api = match HidApi::new() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("HidApi::new failed: {e}");
+            std::process::exit(1);
+        }
+    };
+    for info in api.device_list() {
+        if info.vendor_id() != LOGITECH_VID
+            || info.usage_page() != HIDPP_USAGE_PAGE
+            || info.usage() != 0x0002
+        {
+            continue;
+        }
+        let Ok(dev) = api.open_path(info.path()) else {
+            continue;
+        };
+        for dev_idx in [0xFFu8, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06] {
+            if ping_device(&dev, dev_idx).is_none() {
+                continue;
+            }
+            let oi = get_feature_index(&dev, dev_idx, FEAT_ONBOARD_PROFILES);
+            let di = get_feature_index(&dev, dev_idx, FEAT_ADJUSTABLE_DPI);
+            println!("Device PID=0x{:04X} dev_idx=0x{dev_idx:02X} onboard_idx={oi:?} dpi_idx={di:?}", info.product_id());
+            let Some(di) = di else { continue; };
+            if let Some(raw) = get_sensor_dpi_list_raw(&dev, dev_idx, di, 0) {
+                let hex: Vec<String> = raw[4..20].iter().map(|b| format!("{b:02X}")).collect();
+                println!("0x2201 fn 0x01 getSensorDpiList(0): {}", hex.join(" "));
+            }
+            let orig_mode = oi.and_then(|o| get_onboard_mode(&dev, dev_idx, o));
+            println!("Initial mode: {orig_mode:?}");
+            let dpi_before = get_sensor_dpi(&dev, dev_idx, di, 0);
+            println!("0x2201 getSensorDpi(0) in initial mode: {dpi_before:?}");
+
+            if let Some(o) = oi {
+                let sw_ok = set_onboard_mode(&dev, dev_idx, o, 2);
+                std::thread::sleep(Duration::from_millis(50));
+                let dpi_in_host = get_sensor_dpi(&dev, dev_idx, di, 0);
+                println!("Switched to Host Mode (ok={sw_ok}) -> getSensorDpi(0)={dpi_in_host:?}");
+
+                // Try setting 1600 DPI in Host Mode via 0x2201 fn 0x03
+                let set_ok = set_sensor_dpi(&dev, dev_idx, di, 0, 1600);
+                std::thread::sleep(Duration::from_millis(50));
+                let dpi_after_set = get_sensor_dpi(&dev, dev_idx, di, 0);
+                println!("After setSensorDpi(0, 1600) (ok={set_ok}) -> getSensorDpi(0)={dpi_after_set:?}");
+
+                // Restore original DPI and mode
+                if let Some((orig_dpi, _)) = dpi_before {
+                    if orig_dpi >= 100 {
+                        let _ = set_sensor_dpi(&dev, dev_idx, di, 0, orig_dpi);
+                    }
+                }
+                if let Some(m) = orig_mode {
+                    let _ = set_onboard_mode(&dev, dev_idx, o, m);
+                }
+            }
+            return;
+        }
+    }
+    eprintln!("No live HID++ device with 0x2201 ADJUSTABLE_DPI found.");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--dpi") {
+        run_dpi_probe();
+        return;
+    }
     if args.iter().any(|a| a == "--onboard") {
         run_onboard_dump();
         return;

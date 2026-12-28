@@ -5,7 +5,8 @@ use crate::config::{
     ActionDef, ActionPreset, ActionType, AppConfig, FocusOnHoverMode, GlobalShortcutsConfig, Layer,
     MacroStep, NotificationMode, PlayType, ProfileMeta, ShortcutId, SnapTapMode, StepAction,
 };
-use crate::hidpp::HidppStatus;
+use crate::hidpp::{HidppCommand, HidppStatus};
+use crossbeam_channel::Sender;
 use crate::injector::InputInjector;
 use crate::keys::{
     alt_key, ctrl_key, is_custom_click_action, lwin_key, parse_ahk_command, parse_key_name,
@@ -227,6 +228,8 @@ pub struct ProfileEngine {
     pub snap_tap: SnapTap,
     pub quick_remap: QuickRemap,
     pub hidpp_status: HidppStatus,
+    hidpp_cmd_tx: Option<Sender<HidppCommand>>,
+    dpi_shift_holders: HashSet<String>,
     pub is_studio_focused: bool,
     pub is_studio_recording: bool,
 
@@ -283,6 +286,8 @@ impl ProfileEngine {
             snap_tap,
             quick_remap: QuickRemap::new(),
             hidpp_status: HidppStatus::default(),
+            hidpp_cmd_tx: None,
+            dpi_shift_holders: HashSet::new(),
             is_studio_focused: false,
             is_studio_recording: false,
             started_at: Instant::now(),
@@ -295,6 +300,10 @@ impl ProfileEngine {
             injector,
             callbacks,
         }
+    }
+
+    pub fn set_hidpp_cmd_tx(&mut self, tx: Sender<HidppCommand>) {
+        self.hidpp_cmd_tx = Some(tx);
     }
 
     pub fn notify_osd(&mut self, title: &str, subtitle: &str, duration_ms: u32) {
@@ -1558,6 +1567,43 @@ impl ProfileEngine {
     }
 
     fn execute_action_down(&mut self, act: &ActionDef, btn_id: &str) {
+        if act.action_type == ActionType::Special && act.cmd == "DpiShift" {
+            self.dpi_shift_holders.insert(btn_id.to_string());
+            if let Some(ref htx) = self.hidpp_cmd_tx {
+                let _ = htx.send(HidppCommand::SetDpiShift { active: true });
+            }
+            return;
+        }
+        // In Native HID++ Host Mode, preserve default hardware behavior for DPI / Profile buttons
+        // when the user left them on `Default` (empty command).
+        if act.action_type == ActionType::Default
+            && act.cmd.is_empty()
+            && self.hidpp_status.connected
+            && self.hidpp_status.host_mode
+        {
+            match btn_id {
+                "G8" => {
+                    self.step_hidpp_dpi(1);
+                    return;
+                }
+                "G7" => {
+                    self.step_hidpp_dpi(-1);
+                    return;
+                }
+                "DpiShift" => {
+                    self.dpi_shift_holders.insert(btn_id.to_string());
+                    if let Some(ref htx) = self.hidpp_cmd_tx {
+                        let _ = htx.send(HidppCommand::SetDpiShift { active: true });
+                    }
+                    return;
+                }
+                "ProfileCycle" => {
+                    self.cycle_profile();
+                    return;
+                }
+                _ => {}
+            }
+        }
         if act.action_type == ActionType::Text && !act.cmd.is_empty() {
             self.injector.send_text(&act.cmd);
             return;
@@ -1629,6 +1675,11 @@ impl ProfileEngine {
     }
 
     fn execute_action_up(&mut self, btn_id: &str) {
+        if self.dpi_shift_holders.remove(btn_id) && self.dpi_shift_holders.is_empty() {
+            if let Some(ref htx) = self.hidpp_cmd_tx {
+                let _ = htx.send(HidppCommand::SetDpiShift { active: false });
+            }
+        }
         let Some(state) = self.active_held_buttons.remove(btn_id) else {
             return;
         };
@@ -1645,11 +1696,50 @@ impl ProfileEngine {
         }
     }
 
+    fn step_hidpp_dpi(&mut self, delta: i8) {
+        if let Some(ref htx) = self.hidpp_cmd_tx {
+            let _ = htx.send(HidppCommand::StepDpi { delta });
+            // Predict next stage for instant OSD feedback
+            if let Some(ref prof) = self.hidpp_status.onboard_profile {
+                let valid: Vec<(usize, u16)> = prof
+                    .dpi_stages
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, &d)| d >= 100)
+                    .map(|(i, &d)| (i, d))
+                    .collect();
+                if !valid.is_empty() {
+                    let cur_idx = self
+                        .hidpp_status
+                        .active_dpi_idx
+                        .unwrap_or(prof.default_dpi_idx) as usize;
+                    let pos = valid.iter().position(|(i, _)| *i == cur_idx).unwrap_or(0);
+                    let next_pos = if delta > 0 {
+                        (pos + 1).min(valid.len() - 1)
+                    } else if delta < 0 {
+                        pos.saturating_sub(1)
+                    } else {
+                        (pos + 1) % valid.len()
+                    };
+                    let (stage_idx, next_dpi) = valid[next_pos];
+                    self.notify_osd(
+                        &format!("DPI: {next_dpi}"),
+                        &format!("Stage {} of {}", stage_idx + 1, valid.len()),
+                        1400,
+                    );
+                }
+            }
+        }
+    }
+
     fn execute_action_once(&mut self, act: &ActionDef) {
         if act.action_type == ActionType::Special {
             match act.cmd.as_str() {
                 "CycleProfile" => self.cycle_profile(),
                 "ToggleRapidFire" => self.toggle_rapid_fire(),
+                "DpiUp" => self.step_hidpp_dpi(1),
+                "DpiDown" => self.step_hidpp_dpi(-1),
+                "DpiCycle" => self.step_hidpp_dpi(0),
                 _ => {}
             }
             return;
@@ -1882,6 +1972,14 @@ impl ProfileEngine {
     }
 
     pub fn stop_all_running_macros(&mut self, force_unstick_modifiers: bool) {
+        // 0. Release any active DPI Shift hold
+        if !self.dpi_shift_holders.is_empty() {
+            self.dpi_shift_holders.clear();
+            if let Some(ref htx) = self.hidpp_cmd_tx {
+                let _ = htx.send(HidppCommand::SetDpiShift { active: false });
+            }
+        }
+
         // 1. Cancel rapid fire
         self.handle_rapid_fire(false);
 

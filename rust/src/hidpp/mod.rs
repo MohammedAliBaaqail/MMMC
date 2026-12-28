@@ -242,6 +242,84 @@ pub fn set_onboard_mode(dev: &HidDevice, dev_idx: u8, onboard_idx: u8, mode: u8)
     hidpp_request(dev, dev_idx, onboard_idx, 0x01, &[mode], Duration::from_millis(300)).is_some()
 }
 
+/// Read current & default sensor DPI via `0x2201 ADJUSTABLE_DPI` (`fn 0x02 getSensorDpi`).
+/// Returns `(current_dpi, default_dpi)`.
+pub fn get_sensor_dpi(
+    dev: &HidDevice,
+    dev_idx: u8,
+    dpi_idx: u8,
+    sensor_idx: u8,
+) -> Option<(u16, u16)> {
+    let r = hidpp_request(
+        dev,
+        dev_idx,
+        dpi_idx,
+        0x02,
+        &[sensor_idx],
+        Duration::from_millis(250),
+    )?;
+    let current = u16::from_be_bytes([r[5], r[6]]);
+    let default_dpi = u16::from_be_bytes([r[7], r[8]]);
+    Some((current, default_dpi))
+}
+
+/// Set live sensor DPI in RAM via `0x2201 ADJUSTABLE_DPI` (`fn 0x03 setSensorDpi`).
+/// Never writes to onboard flash memory.
+pub fn set_sensor_dpi(
+    dev: &HidDevice,
+    dev_idx: u8,
+    dpi_idx: u8,
+    sensor_idx: u8,
+    dpi: u16,
+) -> bool {
+    let b = dpi.to_be_bytes();
+    hidpp_request(
+        dev,
+        dev_idx,
+        dpi_idx,
+        0x03,
+        &[sensor_idx, b[0], b[1]],
+        Duration::from_millis(300),
+    )
+    .is_some()
+}
+
+/// Query sensor DPI range/list via `0x2201 ADJUSTABLE_DPI` (`fn 0x01 getSensorDpiList`).
+pub fn get_sensor_dpi_list_raw(
+    dev: &HidDevice,
+    dev_idx: u8,
+    dpi_idx: u8,
+    sensor_idx: u8,
+) -> Option<[u8; LONG_REPORT_LEN]> {
+    hidpp_request(
+        dev,
+        dev_idx,
+        dpi_idx,
+        0x01,
+        &[sensor_idx],
+        Duration::from_millis(250),
+    )
+}
+
+/// Activate / reload an onboard profile sector via `0x8100` `fn 0x03 setCurrentProfile`.
+pub fn set_active_onboard_profile(
+    dev: &HidDevice,
+    dev_idx: u8,
+    onboard_idx: u8,
+    sector: u16,
+) -> bool {
+    let s = sector.to_be_bytes();
+    hidpp_request(
+        dev,
+        dev_idx,
+        onboard_idx,
+        0x03,
+        &[s[0], s[1]],
+        Duration::from_millis(300),
+    )
+    .is_some()
+}
+
 /// Standard CRC-16/CCITT-FALSE used by Logitech `0x8100 ONBOARD_PROFILES` sectors.
 pub fn crc16_ccitt(data: &[u8]) -> u16 {
     let mut crc: u16 = 0xFFFF;

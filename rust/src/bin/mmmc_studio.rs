@@ -430,7 +430,13 @@ fn main() {
         asset_root: asset_root.clone(),
     });
 
-    let engine = ProfileEngine::new(config.clone(), injector.clone(), callbacks);
+    let hidpp_status = Arc::new(RwLock::new(HidppStatus::default()));
+    let mut hidpp = start_hidpp_daemon_with_resync(tx.clone(), hidpp_status, true, hidpp_resync);
+    let hidpp_host_mode = hidpp.host_mode_flag();
+    let hidpp_cmd_tx = hidpp.command_sender();
+
+    let mut engine = ProfileEngine::new(config.clone(), injector.clone(), callbacks);
+    engine.set_hidpp_cmd_tx(hidpp_cmd_tx.clone());
     let hook_snapshot = Arc::new(RwLock::new(engine.build_hook_snapshot()));
     let mon_snapshot = Arc::new(RwLock::new(MonitorConfigSnapshot {
         auto_switch_enabled: engine.config.auto_switch_enabled,
@@ -535,10 +541,6 @@ fn main() {
 
     let hooks = HookController::start(hook_snapshot, tx.clone());
     let winmon = WindowMonitor::start(mon_snapshot, tx.clone());
-    let hidpp_status = Arc::new(RwLock::new(HidppStatus::default()));
-    let mut hidpp = start_hidpp_daemon_with_resync(tx.clone(), hidpp_status, true, hidpp_resync);
-    let hidpp_host_mode = hidpp.host_mode_flag();
-    let hidpp_cmd_tx = hidpp.command_sender();
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("My Mouse My Choice")

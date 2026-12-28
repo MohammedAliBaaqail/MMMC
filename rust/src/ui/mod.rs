@@ -187,6 +187,8 @@ pub struct StudioApp {
     copied_profile_mappings: Option<(String, Vec<(String, crate::config::ButtonMapping)>)>,
     show_activity_log: bool,
     activity_filter: String,
+    custom_dpi_draft: u16,
+    last_custom_dpi_send: Instant,
 
     always_on_top: bool,
     window_visible: bool,
@@ -252,6 +254,8 @@ impl StudioApp {
             copied_profile_mappings: None,
             show_activity_log: false,
             activity_filter: String::new(),
+            custom_dpi_draft: 1600,
+            last_custom_dpi_send: Instant::now(),
             always_on_top: false,
             window_visible: initial_visible,
             last_focused: false,
@@ -435,6 +439,159 @@ impl StudioApp {
                         .clicked()
                     {
                         self.vk_injector_modal = Some(VirtualKeyInjectorModal::open());
+                    }
+
+                    // Live Hardware DPI selector pill (works in BOTH Native HID++ Mode & Onboard Mode)
+                    if hidpp_status.connected && hidpp_status.has_adjustable_dpi {
+                        let dpi_label = hidpp_status
+                            .current_dpi
+                            .map(|d| format!("{d} DPI"))
+                            .unwrap_or_else(|| "DPI".to_string());
+                        let dpi_btn_id = ui.make_persistent_id("hdr_dpi_popup");
+                        let dpi_resp = render_header_btn(
+                            ui,
+                            &dpi_label,
+                            with_alpha(ACCENT_CYAN, 20),
+                            with_alpha(ACCENT_CYAN, 115),
+                            ACCENT_CYAN,
+                            32.0,
+                            None,
+                        )
+                        .on_hover_text(
+                            "Live hardware DPI (0x2201) — click to pick any Onboard Memory DPI stage while in HID++ Native Mode",
+                        );
+                        if dpi_resp.clicked() {
+                            if let Some(cur) = hidpp_status.current_dpi {
+                                self.custom_dpi_draft = cur.clamp(100, 25600);
+                            }
+                            ui.memory_mut(|m| m.toggle_popup(dpi_btn_id));
+                        }
+                        egui::popup_below_widget(
+                            ui,
+                            dpi_btn_id,
+                            &dpi_resp,
+                            egui::PopupCloseBehavior::CloseOnClickOutside,
+                            |ui| {
+                                ui.set_min_width(256.0);
+                                ui.label(
+                                    RichText::new("ONBOARD DPI STAGES")
+                                        .font(FontId::monospace(9.5))
+                                        .color(TEXT_MUTED)
+                                        .strong(),
+                                );
+                                ui.add_space(4.0);
+                                if let Some(ref prof) = hidpp_status.onboard_profile {
+                                    for (i, &stage_dpi) in prof.dpi_stages.iter().enumerate() {
+                                        if stage_dpi < 100 {
+                                            continue;
+                                        }
+                                        let is_cur = hidpp_status.active_dpi_idx == Some(i as u8)
+                                            || (hidpp_status.active_dpi_idx.is_none()
+                                                && hidpp_status.current_dpi == Some(stage_dpi));
+                                        let is_shift = prof.shift_dpi_idx as usize == i;
+                                        let marker = if is_cur { "● " } else { "   " };
+                                        let suffix = if is_shift { "  ◆" } else { "" };
+                                        let txt = format!(
+                                            "{marker}{}.  {} DPI{suffix}",
+                                            i + 1,
+                                            stage_dpi
+                                        );
+                                        let col = if is_cur {
+                                            ACCENT_CYAN
+                                        } else {
+                                            TEXT_PRIMARY
+                                        };
+                                        if ui
+                                            .selectable_label(
+                                                is_cur,
+                                                RichText::new(txt)
+                                                    .font(FontId::monospace(11.0))
+                                                    .color(col),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.custom_dpi_draft = stage_dpi;
+                                            let _ = self.shared.hidpp_cmd_tx.send(
+                                                HidppCommand::SetDpi {
+                                                    dpi: stage_dpi,
+                                                    stage_idx: Some(i as u8),
+                                                },
+                                            );
+                                            ui.memory_mut(|m| m.close_popup());
+                                        }
+                                    }
+                                    ui.add_space(2.0);
+                                    ui.horizontal(|ui| {
+                                        if ui.small_button("− Step").clicked() {
+                                            let _ = self
+                                                .shared
+                                                .hidpp_cmd_tx
+                                                .send(HidppCommand::StepDpi { delta: -1 });
+                                        }
+                                        if ui.small_button("+ Step").clicked() {
+                                            let _ = self
+                                                .shared
+                                                .hidpp_cmd_tx
+                                                .send(HidppCommand::StepDpi { delta: 1 });
+                                        }
+                                    });
+                                } else {
+                                    ui.label(
+                                        RichText::new("No onboard profile loaded")
+                                            .small()
+                                            .color(TEXT_MUTED),
+                                    );
+                                }
+
+                                ui.separator();
+                                ui.label(
+                                    RichText::new("CUSTOM DPI")
+                                        .font(FontId::monospace(9.5))
+                                        .color(ACCENT_CYAN)
+                                        .strong(),
+                                );
+                                ui.add_space(4.0);
+                                ui.spacing_mut().slider_width = 160.0;
+                                let slider_resp = ui.add(
+                                    egui::Slider::new(&mut self.custom_dpi_draft, 100..=25600)
+                                        .step_by(50.0)
+                                        .logarithmic(true)
+                                        .suffix(" DPI"),
+                                );
+                                let snapped = ((self.custom_dpi_draft.saturating_add(25)) / 50
+                                    * 50)
+                                    .clamp(100, 25600);
+                                if slider_resp.changed() {
+                                    self.custom_dpi_draft = snapped;
+                                    let should_send = !slider_resp.dragged()
+                                        || self.last_custom_dpi_send.elapsed()
+                                            >= Duration::from_millis(60);
+                                    if should_send {
+                                        self.last_custom_dpi_send = Instant::now();
+                                        let _ = self.shared.hidpp_cmd_tx.send(
+                                            HidppCommand::SetDpi {
+                                                dpi: snapped,
+                                                stage_idx: None,
+                                            },
+                                        );
+                                    }
+                                } else if slider_resp.drag_stopped() {
+                                    self.last_custom_dpi_send = Instant::now();
+                                    let _ = self.shared.hidpp_cmd_tx.send(HidppCommand::SetDpi {
+                                        dpi: snapped,
+                                        stage_idx: None,
+                                    });
+                                } else if !slider_resp.dragged() && !slider_resp.has_focus() {
+                                    if let Some(cur) = hidpp_status.current_dpi {
+                                        if self.last_custom_dpi_send.elapsed()
+                                            >= Duration::from_millis(250)
+                                        {
+                                            self.custom_dpi_draft = cur.clamp(100, 25600);
+                                        }
+                                    }
+                                }
+                            },
+                        );
                     }
 
                     if render_header_btn(

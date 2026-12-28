@@ -829,6 +829,10 @@ impl ActionEditorState {
                                     ("B-Shift 2 Layer", "GShift2", ActionType::Special, ACCENT_VIOLET),
                                     ("Next Profile", "CycleProfile", ActionType::Special, ACCENT_CYAN),
                                     ("Rapid Fire", "ToggleRapidFire", ActionType::Special, STATUS_MINT),
+                                    ("DPI Up", "DpiUp", ActionType::Special, ACCENT_CYAN),
+                                    ("DPI Down", "DpiDown", ActionType::Special, ACCENT_CYAN),
+                                    ("Cycle DPI", "DpiCycle", ActionType::Special, ACCENT_CYAN),
+                                    ("DPI Shift (Hold)", "DpiShift", ActionType::Special, ACCENT_AMBER),
                                     ("Default / Pass-Through", "", ActionType::Default, TEXT_SECONDARY),
                                 ];
                                 for (lbl, cmd, atype, col) in specials {

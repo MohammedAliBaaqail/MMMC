@@ -269,7 +269,11 @@ fn main() {
         tx: tx.clone(),
     });
 
-    let engine = ProfileEngine::new(config.clone(), injector.clone(), callbacks);
+    let hidpp_status = Arc::new(RwLock::new(HidppStatus::default()));
+    let mut hidpp = start_hidpp_daemon(tx.clone(), hidpp_status, true);
+
+    let mut engine = ProfileEngine::new(config.clone(), injector.clone(), callbacks);
+    engine.set_hidpp_cmd_tx(hidpp.command_sender());
     let hook_snapshot = Arc::new(RwLock::new(engine.build_hook_snapshot()));
     let mon_snapshot = Arc::new(RwLock::new(MonitorConfigSnapshot {
         auto_switch_enabled: engine.config.auto_switch_enabled,
@@ -337,8 +341,6 @@ fn main() {
     // Start dedicated low-level input hooks & event-driven window monitor
     let hooks = HookController::start(hook_snapshot, tx.clone());
     let winmon = WindowMonitor::start(mon_snapshot, tx.clone());
-    let hidpp_status = Arc::new(RwLock::new(HidppStatus::default()));
-    let mut hidpp = start_hidpp_daemon(tx.clone(), hidpp_status, true);
 
     // Hidden message window hosting the system tray icon
     let tray_hwnd = create_tray_host_window().expect("failed to create tray window");

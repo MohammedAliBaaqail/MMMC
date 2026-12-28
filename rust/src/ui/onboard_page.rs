@@ -8,19 +8,32 @@ use crate::ui::theme::{
 };
 use crossbeam_channel::Sender;
 use egui::{
-    Color32, ComboBox, CornerRadius, DragValue, FontId, RichText, ScrollArea, Sense, Stroke,
+    Color32, ComboBox, CornerRadius, FontId, RichText, ScrollArea, Sense, Slider, Stroke,
     StrokeKind, Vec2,
 };
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-#[derive(Default)]
 pub struct OnboardPageState {
     pub draft: Option<OnboardProfileSnapshot>,
     pub draft_slot: Option<u8>,
     pub dirty: bool,
     pub key_search: String,
+    pub last_dpi_send: Instant,
+}
+
+impl Default for OnboardPageState {
+    fn default() -> Self {
+        Self {
+            draft: None,
+            draft_slot: None,
+            dirty: false,
+            key_search: String::new(),
+            last_dpi_send: Instant::now(),
+        }
+    }
 }
 
 impl OnboardPageState {
@@ -285,17 +298,37 @@ pub fn render_onboard_page(
             ui.columns(2, |cols| {
                 // ── LEFT COLUMN: DPI Stages (1..5) ──
                 cols[0].vertical(|ui| {
-                    ui.label(
-                        RichText::new("DPI")
-                            .font(FontId::proportional(18.0))
-                            .color(TEXT_PRIMARY)
-                            .strong(),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("DPI")
+                                .font(FontId::proportional(18.0))
+                                .color(TEXT_PRIMARY)
+                                .strong(),
+                        );
+                        if let Some(live_dpi) = status.current_dpi {
+                            ui.add_space(10.0);
+                            egui::Frame::NONE
+                                .fill(with_alpha(ACCENT_CYAN, 26))
+                                .stroke(Stroke::new(1.0_f32, with_alpha(ACCENT_CYAN, 140)))
+                                .corner_radius(CornerRadius::same(5))
+                                .inner_margin(egui::Margin::symmetric(8, 3))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new(format!("LIVE: {live_dpi} DPI"))
+                                            .font(FontId::monospace(10.0))
+                                            .color(ACCENT_CYAN)
+                                            .strong(),
+                                    );
+                                });
+                        }
+                    });
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new("Click a stage to set Default DPI (cyan) or Shift DPI (◆).")
-                            .font(FontId::proportional(11.0))
-                            .color(TEXT_MUTED),
+                        RichText::new(
+                            "Click SET to activate & preview a stage (also synced to HID++ Native Mode). ◆ = Shift DPI.",
+                        )
+                        .font(FontId::proportional(11.0))
+                        .color(TEXT_MUTED),
                     );
                     ui.add_space(14.0);
 
@@ -319,7 +352,7 @@ pub fn render_onboard_page(
                             .corner_radius(CornerRadius::same(8))
                             .inner_margin(egui::Margin::symmetric(14, 10))
                             .show(ui, |ui| {
-                                ui.set_max_width(300.0);
+                                ui.set_max_width(410.0);
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         RichText::new(format!("{}", i + 1))
@@ -327,20 +360,39 @@ pub fn render_onboard_page(
                                             .color(TEXT_SECONDARY)
                                             .strong(),
                                     );
-                                    ui.add_space(10.0);
+                                    ui.add_space(8.0);
 
                                     let mut val = draft.dpi_stages[i];
+                                    ui.spacing_mut().slider_width = 165.0;
                                     let dv = ui.add(
-                                        DragValue::new(&mut val)
-                                            .range(100..=25600)
-                                            .speed(50.0)
+                                        Slider::new(&mut val, 100..=25600)
+                                            .step_by(50.0)
+                                            .logarithmic(true)
                                             .suffix(" DPI"),
                                     );
                                     if dv.changed() {
                                         // Round to 50 DPI steps like Logitech sensor
-                                        let snapped = ((val + 25) / 50 * 50).clamp(100, 25600);
+                                        let snapped =
+                                            ((val.saturating_add(25)) / 50 * 50).clamp(100, 25600);
                                         draft.dpi_stages[i] = snapped;
                                         state.dirty = true;
+                                        if is_default
+                                            && (!dv.dragged()
+                                                || state.last_dpi_send.elapsed()
+                                                    >= Duration::from_millis(60))
+                                        {
+                                            state.last_dpi_send = Instant::now();
+                                            let _ = hidpp_cmd_tx.send(HidppCommand::SetDpi {
+                                                dpi: snapped,
+                                                stage_idx: Some(i as u8),
+                                            });
+                                        }
+                                    } else if dv.drag_stopped() && is_default {
+                                        state.last_dpi_send = Instant::now();
+                                        let _ = hidpp_cmd_tx.send(HidppCommand::SetDpi {
+                                            dpi: draft.dpi_stages[i],
+                                            stage_idx: Some(i as u8),
+                                        });
                                     }
 
                                     ui.with_layout(
@@ -376,6 +428,10 @@ pub fn render_onboard_page(
                                             {
                                                 draft.default_dpi_idx = i as u8;
                                                 state.dirty = true;
+                                                let _ = hidpp_cmd_tx.send(HidppCommand::SetDpi {
+                                                    dpi: draft.dpi_stages[i],
+                                                    stage_idx: Some(i as u8),
+                                                });
                                             }
 
                                             if ui
