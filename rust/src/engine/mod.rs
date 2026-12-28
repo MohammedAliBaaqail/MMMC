@@ -431,6 +431,7 @@ impl ProfileEngine {
             snap_tap_active,
             rapid_fire_enabled: self.rapid_fire_enabled && !self.is_master_suspended,
             hidpp_host_mode: !self.is_master_suspended
+                && self.hidpp_status.connected
                 && self.hidpp_status.host_mode
                 && self.hidpp_status.spy_active,
             mapped_hw_keys,
@@ -469,7 +470,6 @@ impl ProfileEngine {
             return false;
         }
         if self.button_dispatched_layer.contains_key("LeftClick")
-            || self.physical_button_states.contains("LeftClick")
             || self.deactivated_while_held.contains_key("LeftClick")
             || self.active_sequences.contains_key("LeftClick")
         {
@@ -494,7 +494,6 @@ impl ProfileEngine {
             return false;
         }
         if self.button_dispatched_layer.contains_key("RightClick")
-            || self.physical_button_states.contains("RightClick")
             || self.deactivated_while_held.contains_key("RightClick")
             || self.active_sequences.contains_key("RightClick")
         {
@@ -590,7 +589,15 @@ impl ProfileEngine {
                 self.callbacks.on_state_changed();
             }
             EngineEvent::HidppStatusUpdated(status) => {
+                let was_live = self.hidpp_status.connected
+                    && self.hidpp_status.host_mode
+                    && self.hidpp_status.spy_active;
+                let now_live = status.connected && status.host_mode && status.spy_active;
                 self.hidpp_status = status;
+                if was_live && !now_live {
+                    self.stop_all_running_macros(false);
+                    self.visual_pressed_buttons.clear();
+                }
                 self.callbacks.on_state_changed();
             }
             EngineEvent::VisualButton { hw_key, is_down } => {
