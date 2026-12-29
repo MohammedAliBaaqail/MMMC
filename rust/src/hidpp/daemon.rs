@@ -228,6 +228,33 @@ fn push_status(
     }
 }
 
+/// Emit synthetic `is_down: false` events for any buttons still marked held in `prev_mask`
+/// before resetting `prev_mask` to `0`, preventing stuck G-Shift or Left/Right click intercepts.
+fn release_all_spy_buttons(
+    prev_mask: &mut u16,
+    host_mode: bool,
+    tx: &Sender<EngineEvent>,
+) {
+    if *prev_mask == 0 {
+        return;
+    }
+    let releases = diff_spy_mask(*prev_mask, 0);
+    *prev_mask = 0;
+    for (btn_id, is_down) in releases {
+        if host_mode {
+            let _ = tx.send(EngineEvent::DirectButton {
+                btn_id: btn_id.to_string(),
+                is_down,
+            });
+        } else {
+            let _ = tx.send(EngineEvent::VisualButton {
+                hw_key: btn_id.to_string(),
+                is_down,
+            });
+        }
+    }
+}
+
 /// Find the closest matching stage index (`0..5`) in `dpi_stages` for a live sensor DPI.
 fn match_dpi_stage(stages: &[u16; 5], dpi: u16) -> Option<u8> {
     stages.iter().position(|&d| d == dpi).map(|i| i as u8)
@@ -896,7 +923,11 @@ pub fn start_hidpp_daemon_with_resync(
                                                     );
                                                 }
                                             }
-                                            prev_mask = 0;
+                                            release_all_spy_buttons(
+                                                &mut prev_mask,
+                                                mouse.host_mode,
+                                                &tx,
+                                            );
                                             push_status(
                                                 &status_bg,
                                                 &tx,
@@ -999,7 +1030,11 @@ pub fn start_hidpp_daemon_with_resync(
                                 && buf[2] == 0x41
                             {
                                 let link_disconnected = (buf[4] & 0x40) != 0;
-                                prev_mask = 0;
+                                release_all_spy_buttons(
+                                    &mut prev_mask,
+                                    mouse.host_mode,
+                                    &tx,
+                                );
                                 if !link_disconnected {
                                     log::info!(
                                         "HID++ wireless device reconnected (0x41); restoring Host Mode + Spy + DPI."
@@ -1088,6 +1123,9 @@ pub fn start_hidpp_daemon_with_resync(
                         }
                     }
                 }
+
+                // Ensure no held button/G-Shift state can stay stuck across disconnect/wake.
+                release_all_spy_buttons(&mut prev_mask, mouse.host_mode, &tx);
 
                 // Restore onboard mode & stop spy ONLY when the application is shutting down.
                 // Never actively revert the mouse to onboard mode during wake/reconnect recovery!
