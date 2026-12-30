@@ -47,27 +47,26 @@ pub fn with_alpha(c: Color32, a: u8) -> Color32 {
 }
 
 pub fn apply_theme(ctx: &egui::Context, asset_root: Option<&Path>) {
-    // Load JetBrains Mono as primary font for both Proportional and Monospace (matching Web UI)
-    if let Some(root) = asset_root {
-        let mono_path = root.join("JetBrainsMono-VariableFont_wght.ttf");
-        if let Ok(bytes) = std::fs::read(&mono_path) {
-            let mut fonts = FontDefinitions::default();
-            fonts
-                .font_data
-                .insert("jetbrains_mono".to_string(), Arc::new(FontData::from_owned(bytes)));
-            fonts
-                .families
-                .entry(FontFamily::Proportional)
-                .or_default()
-                .insert(0, "jetbrains_mono".to_string());
-            fonts
-                .families
-                .entry(FontFamily::Monospace)
-                .or_default()
-                .insert(0, "jetbrains_mono".to_string());
-            ctx.set_fonts(fonts);
-        }
-    }
+    // Load JetBrains Mono as primary font (external override if present, else embedded bytes)
+    let font_bytes = asset_root
+        .and_then(|root| std::fs::read(root.join("JetBrainsMono-VariableFont_wght.ttf")).ok())
+        .map(FontData::from_owned)
+        .unwrap_or_else(|| FontData::from_static(crate::embedded_assets::JETBRAINS_MONO_TTF));
+    let mut fonts = FontDefinitions::default();
+    fonts
+        .font_data
+        .insert("jetbrains_mono".to_string(), Arc::new(font_bytes));
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, "jetbrains_mono".to_string());
+    fonts
+        .families
+        .entry(FontFamily::Monospace)
+        .or_default()
+        .insert(0, "jetbrains_mono".to_string());
+    ctx.set_fonts(fonts);
 
     let mut visuals = Visuals::dark();
     visuals.dark_mode = true;

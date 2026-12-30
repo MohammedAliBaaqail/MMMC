@@ -49,14 +49,16 @@ impl MouseTextureCache {
         self.loaded_name = image_name.to_string();
         self.texture = None;
 
-        let Some(root) = asset_root else {
+        let disk_bytes = asset_root
+            .and_then(|root| std::fs::read(root.join("assets").join(image_name)).ok());
+        let bytes_ref: &[u8] = if let Some(ref b) = disk_bytes {
+            b.as_slice()
+        } else if let Some(embedded) = crate::embedded_assets::mouse_image_bytes(image_name) {
+            embedded
+        } else {
             return;
         };
-        let path = root.join("assets").join(image_name);
-        let Ok(bytes) = std::fs::read(&path) else {
-            return;
-        };
-        let Ok(dyn_img) = image::load_from_memory(&bytes) else {
+        let Ok(dyn_img) = image::load_from_memory(bytes_ref) else {
             return;
         };
         let rgba = dyn_img.to_rgba8();

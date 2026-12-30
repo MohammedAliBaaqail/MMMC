@@ -1180,7 +1180,10 @@ pub struct SettingsModal {
 
 impl SettingsModal {
     pub fn open_from(config: &AppConfig, asset_root: Option<&Path>) -> Self {
-        let mut available_mouse_images = Vec::new();
+        let mut available_mouse_images: Vec<String> = crate::embedded_assets::EMBEDDED_MOUSE_IMAGES
+            .iter()
+            .map(|(n, _)| (*n).to_string())
+            .collect();
         if let Some(root) = asset_root {
             if let Ok(entries) = std::fs::read_dir(root.join("assets")) {
                 for entry in entries.flatten() {
@@ -1190,6 +1193,9 @@ impl SettingsModal {
                         && !lower.starts_with("screenshot_")
                         && !lower.starts_with("toggle_")
                         && lower != "app.png"
+                        && !available_mouse_images
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(&name))
                     {
                         available_mouse_images.push(name);
                     }
@@ -1809,10 +1815,8 @@ pub struct BackupModal {
 }
 
 impl BackupModal {
-    pub fn open_from(asset_root: Option<&Path>) -> Self {
-        let base_dir = asset_root
-            .map(|r| r.join("backups"))
-            .unwrap_or_else(|| PathBuf::from("backups"));
+    pub fn open_from(_asset_root: Option<&Path>) -> Self {
+        let base_dir = crate::embedded_assets::app_data_dir().join("backups");
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())

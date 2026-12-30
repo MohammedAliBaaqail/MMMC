@@ -7,7 +7,6 @@ use crate::keys::{ParsedShortcut, WheelDir};
 use crossbeam_channel::Sender;
 use parking_lot::{Mutex, RwLock};
 use std::collections::VecDeque;
-use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -93,15 +92,11 @@ pub fn attach_studio_window_for_recording(ctx: &egui::Context) {
                 let prev = SetWindowLongPtrW(
                     hwnd,
                     GWLP_WNDPROC,
-                    studio_recording_wnd_proc as usize as isize,
+                    studio_recording_wnd_proc as *const () as usize as isize,
                 );
                 if prev != 0 {
                     STUDIO_HWND.store(hwnd.0 as isize, Ordering::Release);
                     STUDIO_ORIG_WNDPROC.store(prev, Ordering::Release);
-                    diag_log(&format!(
-                        "attach_studio_window_for_recording: subclassed hwnd={:?}",
-                        hwnd.0
-                    ));
                 }
                 break;
             }
@@ -152,10 +147,9 @@ pub fn sync_studio_raw_input(recording: bool) {
             match RegisterRawInputDevices(&[rid], sz) {
                 Ok(()) => {
                     STUDIO_RAW_ACTIVE.store(true, Ordering::Release);
-                    diag_log("sync_studio_raw_input: RIDEV_NOHOTKEYS enabled OK");
                 }
                 Err(e) => {
-                    diag_log(&format!("sync_studio_raw_input: enable FAILED: {e:?}"));
+                    log::warn!("RegisterRawInputDevices(RIDEV_NOHOTKEYS) failed: {e:?}");
                 }
             }
         } else {
@@ -179,7 +173,6 @@ pub fn sync_studio_raw_input(recording: bool) {
             for slot in &STUDIO_RAW_DOWN {
                 slot.store(false, Ordering::Release);
             }
-            diag_log("sync_studio_raw_input: RIDEV_NOHOTKEYS disabled");
         }
     }
 }
@@ -260,22 +253,6 @@ pub fn drain_studio_recorded_keys() -> Vec<StudioRecordedKey> {
     q.drain(..).collect()
 }
 
-pub fn diag_log(msg: &str) {
-    let path = std::env::temp_dir().join("mmmc_rec_diag.log");
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(f, "{msg}");
-    }
-}
-
-pub fn diag_log_reset() {
-    let path = std::env::temp_dir().join("mmmc_rec_diag.log");
-    let _ = std::fs::write(path, "=== mmmc-studio rec_diag start ===\n");
-}
-
 pub fn is_studio_recording() -> bool {
     STUDIO_RECORDING.load(Ordering::Acquire)
 }
@@ -298,14 +275,6 @@ pub fn kb_hook_diag() -> (bool, u32, u64) {
 /// so it is guaranteed active and at the head of the Windows hook chain.
 pub fn set_studio_recording_immediate(recording: bool) {
     let prev = STUDIO_RECORDING.swap(recording, Ordering::AcqRel);
-    if prev != recording {
-        diag_log(&format!(
-            "set_studio_recording_immediate: {prev} -> {recording} (kb_installed={}, err={}, seen={})",
-            KB_HOOK_INSTALLED.load(Ordering::Acquire),
-            KB_HOOK_LAST_ERR.load(Ordering::Acquire),
-            KB_HOOK_EVENTS_SEEN.load(Ordering::Acquire),
-        ));
-    }
     if recording && !prev {
         recorded_queue().lock().clear();
         reinstall_keyboard_hook();
@@ -348,14 +317,12 @@ unsafe fn install_kb_hook(hmod: HINSTANCE) -> HHOOK {
         Ok(hook) if !hook.is_invalid() => {
             KB_HOOK_INSTALLED.store(true, Ordering::Release);
             KB_HOOK_LAST_ERR.store(0, Ordering::Release);
-            diag_log("install_kb_hook: OK");
             hook
         }
         _ => {
             let err = GetLastError().0;
             KB_HOOK_INSTALLED.store(false, Ordering::Release);
             KB_HOOK_LAST_ERR.store(err, Ordering::Release);
-            diag_log(&format!("install_kb_hook: FAILED err={err}"));
             log::error!("Failed to install WH_KEYBOARD_LL hook (err={err})");
             HHOOK::default()
         }

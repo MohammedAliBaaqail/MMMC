@@ -144,9 +144,7 @@ impl Drop for VendorHidPageState {
 impl VendorHidPageState {
     pub fn ensure_initialized(&mut self, asset_root: Option<&Path>) {
         if self.rules_path.is_none() {
-            let p = asset_root
-                .map(|r| r.join("vendor_hid_rules.txt"))
-                .unwrap_or_else(|| PathBuf::from("vendor_hid_rules.txt"));
+            let p = crate::embedded_assets::resolve_vendor_hid_rules_path(asset_root);
             self.rules = load_rules(&p);
             self.shared.lock().rules = self.rules.clone();
             self.rules_path = Some(p);

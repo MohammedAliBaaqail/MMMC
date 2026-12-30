@@ -209,31 +209,16 @@ fn find_asset_root() -> Option<PathBuf> {
 }
 
 fn find_config_path(override_path: Option<PathBuf>, asset_root: Option<&Path>) -> PathBuf {
-    if let Some(p) = override_path {
-        return p;
-    }
-    if let Some(root) = asset_root {
-        let candidate = root.join("settings.ini");
-        if candidate.exists() {
-            return candidate;
-        }
-        let default_candidate = root.join("settings.default.ini");
-        if default_candidate.exists() {
-            let _ = std::fs::copy(&default_candidate, &candidate);
-            if candidate.exists() {
-                return candidate;
-            }
-            return default_candidate;
-        }
-    }
-    PathBuf::from("settings.ini")
+    mmmc_core::embedded_assets::resolve_settings_path(override_path, asset_root)
 }
 
 fn load_window_icon(asset_root: Option<&Path>) -> Option<Arc<egui::IconData>> {
-    let root = asset_root?;
-    let path = root.join("assets").join("app.png");
-    let bytes = std::fs::read(path).ok()?;
-    let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let disk_bytes =
+        asset_root.and_then(|root| std::fs::read(root.join("assets").join("app.png")).ok());
+    let bytes: &[u8] = disk_bytes
+        .as_deref()
+        .unwrap_or(mmmc_core::embedded_assets::APP_PNG);
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
     Some(Arc::new(egui::IconData {
         width: img.width(),
         height: img.height(),
@@ -539,7 +524,6 @@ fn main() {
         })
         .expect("failed to spawn engine thread");
 
-    mmmc_core::hooks::diag_log_reset();
     let hooks = HookController::start(hook_snapshot, tx.clone());
     let winmon = WindowMonitor::start(mon_snapshot, tx.clone());
 

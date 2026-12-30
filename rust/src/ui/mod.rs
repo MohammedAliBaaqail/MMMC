@@ -306,11 +306,6 @@ impl StudioApp {
             rec_keys = direct_keys;
         }
         if !rec_keys.is_empty() {
-            crate::hooks::diag_log(&format!(
-                "sync_from_engine: delivering {} keys to action_editor (present={})",
-                rec_keys.len(),
-                self.action_editor.is_some()
-            ));
             if let Some(ref mut ed) = self.action_editor {
                 ed.feed_recorded_keys(&rec_keys);
             }

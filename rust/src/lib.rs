@@ -1,4 +1,5 @@
 pub mod config;
+pub mod embedded_assets;
 pub mod engine;
 pub mod hidpp;
 pub mod hooks;

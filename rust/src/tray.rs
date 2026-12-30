@@ -15,10 +15,11 @@ use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, LoadIconW, LoadImageW,
-    SetForegroundWindow, TrackPopupMenu, HICON, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTSIZE,
-    LR_LOADFROMFILE, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, TPM_BOTTOMALIGN,
-    TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+    AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyMenu, GetCursorPos, LoadIconW,
+    LoadImageW, LookupIconIdFromDirectoryEx, SetForegroundWindow, TrackPopupMenu, HICON,
+    IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LR_DEFAULTSIZE, LR_LOADFROMFILE, MF_CHECKED,
+    MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, WM_APP,
 };
 
 pub const WM_TRAY_ICON: u32 = WM_APP + 1;
@@ -253,7 +254,40 @@ fn load_tray_icon(icon_path: Option<&Path>) -> HICON {
             }
         }
     }
-    let _ = unsafe { GetModuleHandleW(None) };
+    // 1. Try PE-embedded icon resource (#1 compiled via build.rs)
+    if let Ok(hmod) = unsafe { GetModuleHandleW(None) } {
+        if let Ok(handle) = unsafe {
+            LoadImageW(
+                hmod,
+                PCWSTR(1usize as *const u16),
+                IMAGE_ICON,
+                0,
+                0,
+                LR_DEFAULTSIZE,
+            )
+        } {
+            if !handle.is_invalid() {
+                return HICON(handle.0);
+            }
+        }
+    }
+    // 2. Fallback: construct HICON directly from embedded APP_ICO bytes in memory
+    let ico = crate::embedded_assets::APP_ICO;
+    if ico.len() > 22 {
+        unsafe {
+            let offset = LookupIconIdFromDirectoryEx(ico.as_ptr(), true, 32, 32, LR_DEFAULTCOLOR);
+            if offset > 0 && (offset as usize) < ico.len() {
+                let slice = &ico[offset as usize..];
+                if let Ok(hicon) =
+                    CreateIconFromResourceEx(slice, true, 0x00030000, 32, 32, LR_DEFAULTCOLOR)
+                {
+                    if !hicon.is_invalid() {
+                        return hicon;
+                    }
+                }
+            }
+        }
+    }
     unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() }
 }
 
