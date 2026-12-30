@@ -539,6 +539,7 @@ fn main() {
         })
         .expect("failed to spawn engine thread");
 
+    mmmc_core::hooks::diag_log_reset();
     let hooks = HookController::start(hook_snapshot, tx.clone());
     let winmon = WindowMonitor::start(mon_snapshot, tx.clone());
 
@@ -709,6 +710,7 @@ unsafe extern "system" fn tray_wnd_proc(
         }
         WM_POWERBROADCAST => {
             if wparam.0 == PBT_APMRESUMEAUTOMATIC || wparam.0 == PBT_APMRESUMESUSPEND {
+                mmmc_core::hooks::reinstall_hooks();
                 TRAY_CTX.with(|cell| {
                     if let Some(ref ctx) = *cell.borrow() {
                         ctx.hidpp_resync.store(true, Ordering::Release);

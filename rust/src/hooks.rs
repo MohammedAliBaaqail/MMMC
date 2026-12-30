@@ -1,27 +1,42 @@
 use crate::config::ShortcutId;
 use crate::engine::quick_remap::QuickRemapMode;
 use crate::engine::snaptap::SnapKey;
-use crate::engine::{EngineEvent, HookSnapshot};
+use crate::engine::{EngineEvent, HookSnapshot, StudioRecordedKey};
 use crate::injector::ENGINE_EXTRA_INFO_MAGIC;
 use crate::keys::{ParsedShortcut, WheelDir};
 use crossbeam_channel::Sender;
-use parking_lot::RwLock;
-use std::sync::atomic::{AtomicU32, Ordering};
+use parking_lot::{Mutex, RwLock};
+use std::collections::VecDeque;
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use std::time::Instant;
+use windows::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
-    GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+    GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId, SetThreadPriority,
+    THREAD_PRIORITY_HIGHEST,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows::Win32::UI::Input::{
+    GetRawInputData, GetRegisteredRawInputDevices, RegisterRawInputDevices, HRAWINPUT, RAWINPUT,
+    RAWINPUTDEVICE, RAWINPUTDEVICE_FLAGS, RAWINPUTHEADER, RIDEV_NOHOTKEYS, RIDEV_REMOVE,
+    RID_INPUT, RIM_TYPEKEYBOARD,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetAsyncKeyState};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, PostThreadMessageW, SetWindowsHookExW,
-    TranslateMessage, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT,
-    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    CallNextHookEx, CallWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW,
+    GetWindowThreadProcessId, PeekMessageW, PostThreadMessageW, SetWindowLongPtrW,
+    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, GWLP_WNDPROC, HHOOK,
+    KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, RI_KEY_BREAK, SC_KEYMENU, WH_KEYBOARD_LL,
+    WH_MOUSE_LL, WM_APP, WM_CHAR, WM_INPUT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_XBUTTONDOWN, WM_XBUTTONUP, WNDPROC,
 };
+
+const WM_REINSTALL_HOOKS: u32 = WM_APP + 1;
+const WM_REINSTALL_KB_HOOK: u32 = WM_APP + 2;
 
 struct HookState {
     snapshot: Arc<RwLock<HookSnapshot>>,
@@ -29,6 +44,336 @@ struct HookState {
 }
 
 static HOOK_STATE: OnceLock<HookState> = OnceLock::new();
+static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+static STUDIO_RECORDING: AtomicBool = AtomicBool::new(false);
+static QUICK_REMAP_WAIT_KEY: AtomicBool = AtomicBool::new(false);
+static SWALLOWED_VK: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
+static KB_HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
+static KB_HOOK_LAST_ERR: AtomicU32 = AtomicU32::new(0);
+static KB_HOOK_EVENTS_SEEN: AtomicU64 = AtomicU64::new(0);
+static STUDIO_RECORDED_QUEUE: OnceLock<Mutex<VecDeque<StudioRecordedKey>>> = OnceLock::new();
+static STUDIO_HWND: AtomicIsize = AtomicIsize::new(0);
+static STUDIO_ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+static STUDIO_RAW_ACTIVE: AtomicBool = AtomicBool::new(false);
+static STUDIO_SAVED_KB_RID: OnceLock<Mutex<Option<(u32, isize)>>> = OnceLock::new();
+static STUDIO_RAW_DOWN: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
+static STUDIO_EGUI_CTX: OnceLock<RwLock<Option<egui::Context>>> = OnceLock::new();
+
+fn saved_kb_rid() -> &'static Mutex<Option<(u32, isize)>> {
+    STUDIO_SAVED_KB_RID.get_or_init(|| Mutex::new(None))
+}
+
+fn egui_ctx_slot() -> &'static RwLock<Option<egui::Context>> {
+    STUDIO_EGUI_CTX.get_or_init(|| RwLock::new(None))
+}
+
+/// Called from the Studio UI thread so our subclassed `WndProc` and Raw Input (`RIDEV_NOHOTKEYS`)
+/// can capture & suppress Windows keys (`Win`, `Win+*`, `Alt+F4`, etc.) even when `WH_KEYBOARD_LL`
+/// does not fire for the focused Studio window.
+pub fn attach_studio_window_for_recording(ctx: &egui::Context) {
+    {
+        let mut slot = egui_ctx_slot().write();
+        if slot.is_none() {
+            *slot = Some(ctx.clone());
+        }
+    }
+    if STUDIO_ORIG_WNDPROC.load(Ordering::Acquire) != 0 {
+        return;
+    }
+    unsafe {
+        let my_pid = GetCurrentProcessId();
+        let candidates = [GetActiveWindow(), GetForegroundWindow()];
+        for hwnd in candidates {
+            if hwnd.0.is_null() {
+                continue;
+            }
+            let mut win_pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut win_pid));
+            if win_pid == my_pid {
+                let prev = SetWindowLongPtrW(
+                    hwnd,
+                    GWLP_WNDPROC,
+                    studio_recording_wnd_proc as usize as isize,
+                );
+                if prev != 0 {
+                    STUDIO_HWND.store(hwnd.0 as isize, Ordering::Release);
+                    STUDIO_ORIG_WNDPROC.store(prev, Ordering::Release);
+                    diag_log(&format!(
+                        "attach_studio_window_for_recording: subclassed hwnd={:?}",
+                        hwnd.0
+                    ));
+                }
+                break;
+            }
+        }
+    }
+}
+
+/// Enable or disable `RIDEV_NOHOTKEYS` Raw Input keyboard capture on the Studio window.
+/// Must be called from the Studio UI thread when recording toggles on/off.
+pub fn sync_studio_raw_input(recording: bool) {
+    let hwnd_raw = STUDIO_HWND.load(Ordering::Acquire);
+    if hwnd_raw == 0 {
+        return;
+    }
+    let was_active = STUDIO_RAW_ACTIVE.load(Ordering::Acquire);
+    if recording == was_active {
+        return;
+    }
+    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+    unsafe {
+        if recording {
+            // Save any existing keyboard Raw Input registration (e.g. winit's) so we can restore it.
+            let mut count: u32 = 0;
+            let sz = core::mem::size_of::<RAWINPUTDEVICE>() as u32;
+            let _ = GetRegisteredRawInputDevices(None, &mut count, sz);
+            if count > 0 {
+                let mut list = vec![RAWINPUTDEVICE::default(); count as usize];
+                if GetRegisteredRawInputDevices(Some(list.as_mut_ptr()), &mut count, sz)
+                    != u32::MAX
+                {
+                    let existing = list
+                        .into_iter()
+                        .take(count as usize)
+                        .find(|d| d.usUsagePage == 0x01 && d.usUsage == 0x06)
+                        .map(|d| (d.dwFlags.0, d.hwndTarget.0 as isize));
+                    *saved_kb_rid().lock() = existing;
+                }
+            }
+            for slot in &STUDIO_RAW_DOWN {
+                slot.store(false, Ordering::Release);
+            }
+            let rid = RAWINPUTDEVICE {
+                usUsagePage: 0x01,
+                usUsage: 0x06,
+                dwFlags: RIDEV_NOHOTKEYS,
+                hwndTarget: hwnd,
+            };
+            match RegisterRawInputDevices(&[rid], sz) {
+                Ok(()) => {
+                    STUDIO_RAW_ACTIVE.store(true, Ordering::Release);
+                    diag_log("sync_studio_raw_input: RIDEV_NOHOTKEYS enabled OK");
+                }
+                Err(e) => {
+                    diag_log(&format!("sync_studio_raw_input: enable FAILED: {e:?}"));
+                }
+            }
+        } else {
+            let sz = core::mem::size_of::<RAWINPUTDEVICE>() as u32;
+            let saved = saved_kb_rid().lock().take();
+            let restore = saved
+                .map(|(flags, target)| RAWINPUTDEVICE {
+                    usUsagePage: 0x01,
+                    usUsage: 0x06,
+                    dwFlags: RAWINPUTDEVICE_FLAGS(flags),
+                    hwndTarget: HWND(target as *mut core::ffi::c_void),
+                })
+                .unwrap_or(RAWINPUTDEVICE {
+                    usUsagePage: 0x01,
+                    usUsage: 0x06,
+                    dwFlags: RIDEV_REMOVE,
+                    hwndTarget: HWND::default(),
+                });
+            let _ = RegisterRawInputDevices(&[restore], sz);
+            STUDIO_RAW_ACTIVE.store(false, Ordering::Release);
+            for slot in &STUDIO_RAW_DOWN {
+                slot.store(false, Ordering::Release);
+            }
+            diag_log("sync_studio_raw_input: RIDEV_NOHOTKEYS disabled");
+        }
+    }
+}
+
+unsafe extern "system" fn studio_recording_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if STUDIO_RECORDING.load(Ordering::Acquire) {
+        match msg {
+            WM_INPUT => {
+                let mut raw = RAWINPUT::default();
+                let mut size = core::mem::size_of::<RAWINPUT>() as u32;
+                let hdr_size = core::mem::size_of::<RAWINPUTHEADER>() as u32;
+                let got = GetRawInputData(
+                    HRAWINPUT(lparam.0 as *mut core::ffi::c_void),
+                    RID_INPUT,
+                    Some(&mut raw as *mut RAWINPUT as *mut core::ffi::c_void),
+                    &mut size,
+                    hdr_size,
+                );
+                if got != u32::MAX && raw.header.dwType == RIM_TYPEKEYBOARD.0 {
+                    let kb = raw.data.keyboard;
+                    let vk = kb.VKey;
+                    if vk != 0 && vk != 0xFF {
+                        let is_up = (kb.Flags & RI_KEY_BREAK as u16) != 0;
+                        let is_down = !is_up;
+                        let idx = (vk as usize).min(255);
+                        let should_emit = if is_down {
+                            !STUDIO_RAW_DOWN[idx].swap(true, Ordering::AcqRel)
+                        } else {
+                            STUDIO_RAW_DOWN[idx].store(false, Ordering::Release);
+                            true
+                        };
+                        if should_emit {
+                            recorded_queue().lock().push_back(StudioRecordedKey {
+                                vk,
+                                is_down,
+                                at: Instant::now(),
+                            });
+                            if let Some(ref ctx) = *egui_ctx_slot().read() {
+                                ctx.request_repaint();
+                            }
+                        }
+                    }
+                    return LRESULT(0);
+                }
+            }
+            WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP | WM_CHAR | WM_SYSCHAR => {
+                return LRESULT(0);
+            }
+            WM_SYSCOMMAND => {
+                if (wparam.0 & 0xFFF0) == SC_KEYMENU as usize {
+                    return LRESULT(0);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let orig = STUDIO_ORIG_WNDPROC.load(Ordering::Acquire);
+    if orig != 0 {
+        let proc_fn: WNDPROC = core::mem::transmute(orig);
+        CallWindowProcW(proc_fn, hwnd, msg, wparam, lparam)
+    } else {
+        LRESULT(0)
+    }
+}
+
+fn recorded_queue() -> &'static Mutex<VecDeque<StudioRecordedKey>> {
+    STUDIO_RECORDED_QUEUE.get_or_init(|| Mutex::new(VecDeque::with_capacity(64)))
+}
+
+pub fn drain_studio_recorded_keys() -> Vec<StudioRecordedKey> {
+    let mut q = recorded_queue().lock();
+    q.drain(..).collect()
+}
+
+pub fn diag_log(msg: &str) {
+    let path = std::env::temp_dir().join("mmmc_rec_diag.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{msg}");
+    }
+}
+
+pub fn diag_log_reset() {
+    let path = std::env::temp_dir().join("mmmc_rec_diag.log");
+    let _ = std::fs::write(path, "=== mmmc-studio rec_diag start ===\n");
+}
+
+pub fn is_studio_recording() -> bool {
+    STUDIO_RECORDING.load(Ordering::Acquire)
+}
+
+pub fn is_kb_hook_installed() -> bool {
+    KB_HOOK_INSTALLED.load(Ordering::Acquire)
+}
+
+pub fn kb_hook_diag() -> (bool, u32, u64) {
+    (
+        KB_HOOK_INSTALLED.load(Ordering::Acquire),
+        KB_HOOK_LAST_ERR.load(Ordering::Acquire),
+        KB_HOOK_EVENTS_SEEN.load(Ordering::Acquire),
+    )
+}
+
+/// Toggle Studio key/macro recording suppression immediately on the hook thread,
+/// eliminating lock-contention and engine-roundtrip windows where keys like `Win`
+/// or `Alt+Tab` could leak to Windows. When turning ON, also refreshes `WH_KEYBOARD_LL`
+/// so it is guaranteed active and at the head of the Windows hook chain.
+pub fn set_studio_recording_immediate(recording: bool) {
+    let prev = STUDIO_RECORDING.swap(recording, Ordering::AcqRel);
+    if prev != recording {
+        diag_log(&format!(
+            "set_studio_recording_immediate: {prev} -> {recording} (kb_installed={}, err={}, seen={})",
+            KB_HOOK_INSTALLED.load(Ordering::Acquire),
+            KB_HOOK_LAST_ERR.load(Ordering::Acquire),
+            KB_HOOK_EVENTS_SEEN.load(Ordering::Acquire),
+        ));
+    }
+    if recording && !prev {
+        recorded_queue().lock().clear();
+        reinstall_keyboard_hook();
+    }
+}
+
+pub fn set_quick_remap_wait_key(waiting: bool) {
+    let prev = QUICK_REMAP_WAIT_KEY.swap(waiting, Ordering::AcqRel);
+    if waiting && !prev {
+        reinstall_keyboard_hook();
+    }
+}
+
+/// Ask the hook thread to unhook and cleanly reinstall `WH_KEYBOARD_LL` at the head of the
+/// global hook chain (recovers immediately if Windows silently evicted it on LowLevelHooksTimeout).
+pub fn reinstall_keyboard_hook() {
+    let tid = HOOK_THREAD_ID.load(Ordering::Acquire);
+    if tid != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_REINSTALL_KB_HOOK, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Ask the hook thread to cleanly reinstall both keyboard and mouse low-level hooks
+/// (e.g. after sleep/hibernate wake).
+pub fn reinstall_hooks() {
+    let tid = HOOK_THREAD_ID.load(Ordering::Acquire);
+    if tid != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_REINSTALL_HOOKS, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+unsafe fn install_kb_hook(hmod: HINSTANCE) -> HHOOK {
+    let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), hmod, 0)
+        .or_else(|_| SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), None, 0));
+    match h {
+        Ok(hook) if !hook.is_invalid() => {
+            KB_HOOK_INSTALLED.store(true, Ordering::Release);
+            KB_HOOK_LAST_ERR.store(0, Ordering::Release);
+            diag_log("install_kb_hook: OK");
+            hook
+        }
+        _ => {
+            let err = GetLastError().0;
+            KB_HOOK_INSTALLED.store(false, Ordering::Release);
+            KB_HOOK_LAST_ERR.store(err, Ordering::Release);
+            diag_log(&format!("install_kb_hook: FAILED err={err}"));
+            log::error!("Failed to install WH_KEYBOARD_LL hook (err={err})");
+            HHOOK::default()
+        }
+    }
+}
+
+unsafe fn install_mouse_hook(hmod: HINSTANCE) -> HHOOK {
+    let h = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), hmod, 0)
+        .or_else(|_| SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), None, 0));
+    match h {
+        Ok(hook) if !hook.is_invalid() => hook,
+        _ => {
+            let err = GetLastError().0;
+            log::error!("Failed to install WH_MOUSE_LL hook (err={err})");
+            HHOOK::default()
+        }
+    }
+}
 
 pub struct HookController {
     thread_id: Arc<AtomicU32>,
@@ -46,30 +391,45 @@ impl HookController {
             .name("mmmc-hooks".to_string())
             .spawn(move || unsafe {
                 let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-                tid_bg.store(GetCurrentThreadId(), Ordering::Release);
+                // Force creation of the thread message queue before publishing thread_id
+                let mut init_msg = MSG::default();
+                let _ = PeekMessageW(&mut init_msg, None, 0, 0, PM_NOREMOVE);
 
-                let hmod: windows::Win32::Foundation::HINSTANCE =
+                let tid = GetCurrentThreadId();
+                tid_bg.store(tid, Ordering::Release);
+                HOOK_THREAD_ID.store(tid, Ordering::Release);
+
+                let hmod: HINSTANCE =
                     GetModuleHandleW(None).ok().map(Into::into).unwrap_or_default();
-                let kb_hook: HHOOK =
-                    SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), hmod, 0)
-                        .unwrap_or_default();
-                let mouse_hook: HHOOK =
-                    SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), hmod, 0)
-                        .unwrap_or_default();
-
-                if kb_hook.is_invalid() {
-                    log::error!("Failed to install WH_KEYBOARD_LL hook");
-                }
-                if mouse_hook.is_invalid() {
-                    log::error!("Failed to install WH_MOUSE_LL hook");
-                }
+                let mut kb_hook: HHOOK = install_kb_hook(hmod);
+                let mut mouse_hook: HHOOK = install_mouse_hook(hmod);
 
                 let mut msg = MSG::default();
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    if msg.message == WM_REINSTALL_KB_HOOK {
+                        if !kb_hook.is_invalid() {
+                            let _ = UnhookWindowsHookEx(kb_hook);
+                        }
+                        kb_hook = install_kb_hook(hmod);
+                        continue;
+                    }
+                    if msg.message == WM_REINSTALL_HOOKS {
+                        if !kb_hook.is_invalid() {
+                            let _ = UnhookWindowsHookEx(kb_hook);
+                        }
+                        if !mouse_hook.is_invalid() {
+                            let _ = UnhookWindowsHookEx(mouse_hook);
+                        }
+                        kb_hook = install_kb_hook(hmod);
+                        mouse_hook = install_mouse_hook(hmod);
+                        continue;
+                    }
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
 
+                HOOK_THREAD_ID.store(0, Ordering::Release);
+                KB_HOOK_INSTALLED.store(false, Ordering::Release);
                 if !kb_hook.is_invalid() {
                     let _ = UnhookWindowsHookEx(kb_hook);
                 }
@@ -135,13 +495,53 @@ unsafe extern "system" fn keyboard_hook_proc(
         return CallNextHookEx(None, ncode, wparam, lparam);
     }
 
+    KB_HOOK_EVENTS_SEEN.fetch_add(1, Ordering::Relaxed);
     let vk = kb.vkCode as u16;
+    let vk_idx = (vk as usize).min(255);
+
+    // 1. Studio Action Editor live recording — lock-free check BEFORE `try_read()` so Windows
+    //    system keys (`Win`, `Win+*`, `Alt+Tab`, `Alt+F4`, etc.) can NEVER leak to the shell.
+    if STUDIO_RECORDING.load(Ordering::Acquire) {
+        if is_down {
+            SWALLOWED_VK[vk_idx].store(true, Ordering::Release);
+        } else {
+            SWALLOWED_VK[vk_idx].store(false, Ordering::Release);
+        }
+        recorded_queue().lock().push_back(StudioRecordedKey {
+            vk,
+            is_down,
+            at: Instant::now(),
+        });
+        let _ = state.tx.send(EngineEvent::StudioKeyCaptured { vk, is_down });
+        return LRESULT(1);
+    }
+
+    // 2. Quick Remap WaitKey — lock-free check BEFORE `try_read()` so `Win` / `Alt+Tab` never leak.
+    if QUICK_REMAP_WAIT_KEY.load(Ordering::Acquire) {
+        if is_down {
+            SWALLOWED_VK[vk_idx].store(true, Ordering::Release);
+        } else {
+            SWALLOWED_VK[vk_idx].store(false, Ordering::Release);
+        }
+        let _ = state.tx.send(EngineEvent::QuickRemapKey { vk, is_down });
+        return LRESULT(1);
+    }
+
+    // Swallow trailing key-up for any key whose key-down was captured during recording
+    // (prevents a stray `LWin`/`RWin`/`Alt` release from opening the Start menu).
+    if is_up && SWALLOWED_VK[vk_idx].swap(false, Ordering::AcqRel) {
+        return LRESULT(1);
+    }
+
     let Some(snap) = state.snapshot.try_read() else {
         return CallNextHookEx(None, ncode, wparam, lparam);
     };
 
-    // 1. Studio Action Editor live recording captures & suppresses all keyboard keys
+    // Fallback in case engine snapshot marked recording before immediate flag flipped.
     if snap.is_studio_recording {
+        if is_down {
+            SWALLOWED_VK[vk_idx].store(true, Ordering::Release);
+        }
         let _ = state.tx.send(EngineEvent::StudioKeyCaptured { vk, is_down });
         return LRESULT(1);
     }
@@ -149,6 +549,9 @@ unsafe extern "system" fn keyboard_hook_proc(
     // 2. Quick Remap Step 3 captures & suppresses all keyboard keys
     let qr_mode = snap.quick_remap_mode();
     if qr_mode == QuickRemapMode::WaitKey {
+        if is_down {
+            SWALLOWED_VK[vk_idx].store(true, Ordering::Release);
+        }
         let _ = state.tx.send(EngineEvent::QuickRemapKey { vk, is_down });
         return LRESULT(1);
     }

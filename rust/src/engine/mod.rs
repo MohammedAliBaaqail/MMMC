@@ -434,6 +434,9 @@ impl ProfileEngine {
                 self.config.profile_has_target_exe(&self.current_profile),
             );
 
+        crate::hooks::set_quick_remap_wait_key(
+            self.quick_remap.mode() == QuickRemapMode::WaitKey,
+        );
         HookSnapshot {
             is_suspended: self.is_master_suspended,
             is_studio_recording: self.is_studio_recording,
@@ -1117,12 +1120,12 @@ impl ProfileEngine {
             }
             EngineEvent::SetStudioRecording(recording) => {
                 self.is_studio_recording = recording;
-                if recording {
+                if !recording {
                     self.pending_recorded_keys.clear();
                 }
             }
             EngineEvent::StudioKeyCaptured { vk, is_down } => {
-                if self.is_studio_recording {
+                if self.is_studio_recording || crate::hooks::is_studio_recording() {
                     self.pending_recorded_keys.push_back(StudioRecordedKey {
                         vk,
                         is_down,

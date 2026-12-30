@@ -283,7 +283,7 @@ impl StudioApp {
     }
 
     fn sync_from_engine(&mut self) -> (String, Layer, bool, bool, bool) {
-        let (prof, layer, suspended, rapid_fire, interc_avail, rec_keys) = {
+        let (prof, layer, suspended, rapid_fire, interc_avail, mut rec_keys) = {
             let mut s = self.shared.ui_state.write();
             let drained: Vec<_> = s.recorded_keys.drain(..).collect();
             let rev = s.config_revision;
@@ -300,7 +300,17 @@ impl StudioApp {
                 drained,
             )
         };
+        let direct_keys = crate::hooks::drain_studio_recorded_keys();
+        if !direct_keys.is_empty() {
+            // Prefer the direct 1-hop hook queue to avoid duplicating keys also queued via engine
+            rec_keys = direct_keys;
+        }
         if !rec_keys.is_empty() {
+            crate::hooks::diag_log(&format!(
+                "sync_from_engine: delivering {} keys to action_editor (present={})",
+                rec_keys.len(),
+                self.action_editor.is_some()
+            ));
             if let Some(ref mut ed) = self.action_editor {
                 ed.feed_recorded_keys(&rec_keys);
             }
@@ -1589,6 +1599,8 @@ impl eframe::App for StudioApp {
             self.last_focused = false;
             self.send(EngineEvent::SetStudioFocused(false));
             self.last_recording_sent = false;
+            crate::hooks::set_studio_recording_immediate(false);
+            crate::hooks::sync_studio_raw_input(false);
             self.send(EngineEvent::SetStudioRecording(false));
             return;
         }
@@ -1606,6 +1618,8 @@ impl eframe::App for StudioApp {
             }
             if self.last_recording_sent {
                 self.last_recording_sent = false;
+                crate::hooks::set_studio_recording_immediate(false);
+                crate::hooks::sync_studio_raw_input(false);
                 self.send(EngineEvent::SetStudioRecording(false));
             }
             return;
@@ -1678,14 +1692,24 @@ impl eframe::App for StudioApp {
             )
         };
 
-        let now_recording = self
+        // Attach Studio WndProc subclass once focused so Raw Input (RIDEV_NOHOTKEYS) can
+        // capture & suppress Windows keys (`Win`, `Win+*`, `Alt+F4`, etc.) while recording.
+        if focused {
+            crate::hooks::attach_studio_window_for_recording(ctx);
+        }
+
+        let mut now_recording = self
             .action_editor
             .as_ref()
             .map(|e| e.is_recording())
             .unwrap_or(false);
         if now_recording != self.last_recording_sent {
             self.last_recording_sent = now_recording;
+            crate::hooks::set_studio_recording_immediate(now_recording);
+            crate::hooks::sync_studio_raw_input(now_recording);
             self.send(EngineEvent::SetStudioRecording(now_recording));
+        } else if now_recording {
+            crate::hooks::sync_studio_raw_input(true);
         }
 
         let pause_unfocused = self.cached_config.settings.pause_gpu_when_unfocused;
@@ -1726,7 +1750,19 @@ impl eframe::App for StudioApp {
                     self.push_local_toast("Saved & Applied", format!("{disp} -> {lbl}"));
                 }
             }
-            if should_repaint {
+            // Immediately sync recording transitions triggered on THIS frame (zero-frame lag).
+            now_recording = self
+                .action_editor
+                .as_ref()
+                .map(|e| e.is_recording())
+                .unwrap_or(false);
+            if now_recording != self.last_recording_sent {
+                self.last_recording_sent = now_recording;
+                crate::hooks::set_studio_recording_immediate(now_recording);
+                crate::hooks::sync_studio_raw_input(now_recording);
+                self.send(EngineEvent::SetStudioRecording(now_recording));
+            }
+            if should_repaint || now_recording {
                 ctx.request_repaint_after(Duration::from_millis(if now_recording { 16 } else { 50 }));
             }
             return;

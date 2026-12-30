@@ -164,6 +164,7 @@ impl ActionEditorState {
                     if name == "Escape" && self.rec_keys_down.is_empty() && self.rec_mods.is_empty()
                     {
                         self.is_recording_single = false;
+                        crate::hooks::set_studio_recording_immediate(false);
                         self.rec_keys_down.clear();
                         self.rec_mods.clear();
                         self.rec_combo_keys.clear();
@@ -185,6 +186,7 @@ impl ActionEditorState {
                     self.rec_keys_down.remove(&name);
                     if self.rec_keys_down.is_empty() && !self.cmd.is_empty() {
                         self.is_recording_single = false;
+                        crate::hooks::set_studio_recording_immediate(false);
                         self.rec_mods.clear();
                         self.rec_combo_keys.clear();
                     }
@@ -192,6 +194,7 @@ impl ActionEditorState {
             } else if self.is_recording_macro {
                 if rk.is_down && name == "Escape" {
                     self.is_recording_macro = false;
+                    crate::hooks::set_studio_recording_immediate(false);
                     self.last_macro_event_at = None;
                     continue;
                 }
@@ -238,6 +241,7 @@ impl ActionEditorState {
     fn build_save_outcome(&mut self) -> EditorOutcome {
         self.is_recording_single = false;
         self.is_recording_macro = false;
+        crate::hooks::set_studio_recording_immediate(false);
 
         let mut action = ActionDef {
             action_type: self.action_type,
@@ -686,6 +690,7 @@ impl ActionEditorState {
                 if box_resp.clicked() {
                     self.is_recording_macro = false;
                     self.is_recording_single = !self.is_recording_single;
+                    crate::hooks::set_studio_recording_immediate(self.is_recording());
                     self.rec_keys_down.clear();
                     self.rec_mods.clear();
                     self.rec_combo_keys.clear();
@@ -771,6 +776,7 @@ impl ActionEditorState {
                     {
                         self.is_recording_macro = false;
                         self.is_recording_single = !self.is_recording_single;
+                        crate::hooks::set_studio_recording_immediate(self.is_recording());
                         self.rec_keys_down.clear();
                         self.rec_mods.clear();
                         self.rec_combo_keys.clear();
@@ -787,6 +793,7 @@ impl ActionEditorState {
                         .clicked()
                     {
                         self.is_recording_single = false;
+                        crate::hooks::set_studio_recording_immediate(self.is_recording());
                         self.cmd.clear();
                         self.label.clear();
                         self.action_type = ActionType::Default;
@@ -1184,6 +1191,7 @@ impl ActionEditorState {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if ui.button("Stop").clicked() {
                                         self.is_recording_macro = false;
+                                        crate::hooks::set_studio_recording_immediate(false);
                                         self.last_macro_event_at = None;
                                     }
                                 });
@@ -1280,6 +1288,7 @@ impl ActionEditorState {
                                 if ui.add(rec_btn).clicked() {
                                     self.is_recording_single = false;
                                     self.is_recording_macro = !self.is_recording_macro;
+                                    crate::hooks::set_studio_recording_immediate(self.is_recording());
                                     self.last_macro_event_at = None;
                                 }
                                 if ui.button("Clear Section").clicked() {
